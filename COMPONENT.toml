@@ -1,0 +1,22 @@
+[component]
+name = "SigmaOS-reprepro"
+kind = "library"
+version = "0.1.0"
+format = "rust"
+id = "reprepro"
+license = "GPL-3.0-or-later"
+description = "reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model"
+
+[component.metadata]
+category = "packaging"
+branch = "main"
+docs = "README.md"
+
+[contract]
+provides = ["reprepro", "sigmaos-reprepro"]
+depends_on = []
+
+[maturity]
+status = "stable"
+test_evidence = "cargo test: 12 unit tests green; clippy -D warnings clean; fmt clean"
+next_milestone = "index generation + .deb/.dsc ingestion into pool/; Release checksum sections; GPG signing hooks"
