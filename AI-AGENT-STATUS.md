@@ -11,8 +11,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust crate — 2 source file(s), ~703 LOC
 - **Language:** rust · **Maturity:** stable
 - **Tests:** no `tests/` dir · **CI workflows:** 1
-- **Last commit:** Initial component: SigmaOS-reprepro (2026-12-09)
-- **Working tree:** 1 uncommitted change(s)
+- **Last commit:** chore: regenerate agent status (2026-12-09)
+- **Working tree:** clean
 
 ## Connection status
 
