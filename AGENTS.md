@@ -25,3 +25,7 @@ cargo fmt --check
   classification is order-independent (reclassified after parse).
 - Layout: `pool_prefix` implements Debian's 1/2/3/x prefix rules;
   `index_paths` enumerates the full `dists/` tree for a parsed conf.
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-reprepro-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.
