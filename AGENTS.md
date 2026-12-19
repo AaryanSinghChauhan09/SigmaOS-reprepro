@@ -25,6 +25,14 @@ cargo fmt --check
   classification is order-independent (reclassified after parse).
 - Layout: `pool_prefix` implements Debian's 1/2/3/x prefix rules;
   `index_paths` enumerates the full `dists/` tree for a parsed conf.
+- `includedeb` (`src/includedeb.rs`): copies `.deb`s into
+  `pool/<component>/<prefix>/<source-name>/` via `dpkg-deb -f` control
+  extraction, validates arch against `Architectures:`, then regenerates
+  `dists/<codename>/<component>/binary-<arch>/Packages[.gz]` (md5/sha1/
+  sha256 via coreutils, `gzip -n` for .gz, dpkg version ordering for
+  sort). Component: `-C` wins, else single-component conf; `arch:all`
+  debs enter every arch index. Release/by-hash/Contents/pdiffs and
+  override files are not yet handled.
 
 ## Repository Skill
 

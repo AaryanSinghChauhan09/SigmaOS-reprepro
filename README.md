@@ -24,7 +24,16 @@ reprepro show [--conf=FILE]     # parse summary
 reprepro indices [--conf=FILE]  # every index path the repo should contain
 reprepro release [--conf=FILE]  # Release header fields
 reprepro pool COMPONENT NAME FILE
+reprepro [-C comp] [-A arch] includedeb CODEBIENAME DEB...
 ```
+
+`includedeb` copies each `.deb` into `pool/<component>/<prefix>/<name>/`
+(component: `-C` wins, else the single configured component; arch and
+`Architectures:` validated), then regenerates
+`dists/<codename>/<component>/binary-<arch>/Packages` + `Packages.gz`
+for every affected component/arch — `arch:all` debs land in each arch
+index. `Release`/`InRelease`, by-hash copies, `Contents`, and pdiffs
+are not yet regenerated.
 
 Default conf path: `reprepro.conf` in the working directory.
 

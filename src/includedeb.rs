@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `includedeb` support: copy `.deb` files into `pool/` and regenerate
+//! the per-architecture `Packages` indices under `dists/`.
+//!
+//! Scope notes vs. upstream reprepro:
+//! - Component selection: `-C/--component` wins; with a single configured
+//!   component it is used automatically; otherwise the command fails and
+//!   asks for `-C` (override-file section guessing is not implemented).
+//! - Index regeneration covers `Packages`/`Packages.gz` only. `Release`,
+//!   `InRelease`, by-hash copies, `Contents`, and pdiffs remain the
+//!   caller's/maintainer's step.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::{pool_path, Conf};
+
+/// Errors raised by `includedeb`.
+#[derive(Debug)]
+pub enum IncludeError {
+    /// A `.deb` could not be read or its control data extracted.
+    Deb(String),
+    /// Control data lacked a required field.
+    Control(String),
+    /// No component could be determined for the package.
+    NoComponent(String),
+    /// The deb's architecture is not served by this distribution.
+    BadArchitecture(String),
+    /// Filesystem or subprocess failure.
+    Io(String),
+}
+
+impl std::fmt::Display for IncludeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Deb(s) => write!(f, "invalid deb: {s}"),
+            Self::Control(s) => write!(f, "bad control data: {s}"),
+            Self::NoComponent(s) => write!(f, "cannot guess component for {s}: use -C"),
+            Self::BadArchitecture(s) => write!(f, "architecture not served: {s}"),
+            Self::Io(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl std::error::Error for IncludeError {}
+
+/// Options for [`include_debs`].
+#[derive(Debug, Default, Clone)]
+pub struct IncludeOpts {
+    /// `-C`: force the component (otherwise single-component conf or error).
+    pub component: Option<String>,
+    /// `-A`: restrict the command to one architecture.
+    pub arch: Option<String>,
+}
+
+/// Parsed control stanza of a `.deb` (raw text preserved for re-emit).
+struct DebControl {
+    /// `dpkg-deb -f` output, trimmed — becomes the Packages stanza body.
+    stanza: String,
+    package: String,
+    version: String,
+    architecture: String,
+    /// `Source:` first token, or the package name when absent.
+    source_name: String,
+    section: String,
+}
+
+/// Extract the control stanza via `dpkg-deb -f`.
+fn deb_control(deb: &Path) -> Result<DebControl, IncludeError> {
+    let out = Command::new("dpkg-deb")
+        .arg("-f")
+        .arg(deb)
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run dpkg-deb: {e}")))?;
+    if !out.status.success() {
+        return Err(IncludeError::Deb(format!(
+            "{}: {}",
+            deb.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut fields = BTreeMap::new();
+    let mut cur: Option<String> = None;
+    for line in text.lines() {
+        if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some(k) = &cur {
+                let prev = fields.get(k).cloned().unwrap_or_default();
+                fields.insert(k.clone(), format!("{prev}\n{line}"));
+            }
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            cur = Some(k.trim().to_string());
+            fields.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    let get = |k: &str| fields.get(k).cloned().unwrap_or_default();
+    let package = get("Package");
+    let version = get("Version");
+    let architecture = get("Architecture");
+    if package.is_empty() || version.is_empty() || architecture.is_empty() {
+        return Err(IncludeError::Control(format!(
+            "{}: missing Package/Version/Architecture",
+            deb.display()
+        )));
+    }
+    let source_first = get("Source")
+        .split(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    Ok(DebControl {
+        stanza: text.trim_end().to_string(),
+        source_name: if source_first.is_empty() {
+            package.clone()
+        } else {
+            source_first
+        },
+        package,
+        version,
+        architecture,
+        section: get("Section"),
+    })
+}
+
+/// `md5sum`/`sha1sum`/`sha256sum` digest of a file via coreutils.
+fn file_sum(algo: &str, path: &Path) -> Result<String, IncludeError> {
+    let out = Command::new(algo)
+        .arg(path)
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run {algo}: {e}")))?;
+    if !out.status.success() {
+        return Err(IncludeError::Io(format!(
+            "{algo} failed on {}",
+            path.display()
+        )));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(text.split_whitespace().next().unwrap_or("").to_string())
+}
+
+/// dpkg version ordering (`dpkg --compare-versions` semantics).
+fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (ea, ra) = split_epoch(a);
+    let (eb, rb) = split_epoch(b);
+    ea.cmp(&eb).then_with(|| vercmp(ra, rb))
+}
+
+fn split_epoch(v: &str) -> (u64, &str) {
+    match v.split_once(':') {
+        Some((e, r)) => (e.parse().unwrap_or(0), r),
+        None => (0, v),
+    }
+}
+
+/// Upstream[-revision] comparison: last `-` separates the revision.
+fn vercmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (au, ar) = split_rev(a);
+    let (bu, br) = split_rev(b);
+    upstream_cmp(au, bu).then_with(|| upstream_cmp(ar, br))
+}
+
+fn split_rev(v: &str) -> (&str, &str) {
+    match v.rfind('-') {
+        Some(i) => (&v[..i], &v[i + 1..]),
+        None => (v, ""),
+    }
+}
+
+fn upstream_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    let mut ai = a.chars().peekable();
+    let mut bi = b.chars().peekable();
+    loop {
+        match (ai.peek().copied(), bi.peek().copied()) {
+            (None, None) => return Equal,
+            // '~' sorts before everything, including end-of-string.
+            (None, Some('~')) => return Greater,
+            (Some('~'), None) => return Less,
+            (None, Some(_)) => return Less,
+            (Some(_), None) => return Greater,
+            (Some('~'), Some(c)) if c != '~' => {
+                // '~' sorts before everything except another '~'.
+                ai.next();
+                bi.next();
+                return Less;
+            }
+            (Some(ca), Some(cb)) => {
+                ai.next();
+                bi.next();
+                if ca.is_ascii_digit() && cb.is_ascii_digit() {
+                    let mut na = String::from(ca);
+                    let mut nb = String::from(cb);
+                    while ai.peek().is_some_and(|c| c.is_ascii_digit()) {
+                        na.push(ai.next().unwrap());
+                    }
+                    while bi.peek().is_some_and(|c| c.is_ascii_digit()) {
+                        nb.push(bi.next().unwrap());
+                    }
+                    let na = na.trim_start_matches('0');
+                    let nb = nb.trim_start_matches('0');
+                    let ord = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
+                    if ord != Equal {
+                        return ord;
+                    }
+                } else if ca != cb {
+                    return ca.cmp(&cb);
+                }
+            }
+        }
+    }
+}
+
+/// Resolve the repository root from the conf path:
+/// `<root>/conf/distributions` → `<root>`; `<root>/reprepro.conf` → `<root>`.
+fn repo_root(conf_path: &Path) -> PathBuf {
+    let parent = conf_path.parent().unwrap_or(Path::new("."));
+    if parent.file_name().is_some_and(|n| n == "conf") {
+        parent.parent().unwrap_or(parent).to_path_buf()
+    } else {
+        parent.to_path_buf()
+    }
+}
+
+/// One index row: control stanza plus generated `Filename`/`Size`/sums.
+struct IndexEntry {
+    package: String,
+    version: String,
+    stanza: String,
+    filename: String,
+    size: u64,
+    md5: String,
+    sha1: String,
+    sha256: String,
+}
+
+/// Copy `debs` into the pool and regenerate affected `Packages` indices.
+///
+/// `conf_path` locates `reprepro.conf`/`distributions`; the repo root is
+/// derived from it. Returns the `dists/` index paths written.
+pub fn include_debs(
+    conf_path: &Path,
+    conf: &Conf,
+    debs: &[PathBuf],
+    opts: &IncludeOpts,
+) -> Result<Vec<String>, IncludeError> {
+    if conf.codename.is_empty() {
+        return Err(IncludeError::Control(
+            "conf has no Codename; cannot place packages".to_string(),
+        ));
+    }
+    let root = repo_root(conf_path);
+    let mut touched: Vec<(String, String)> = Vec::new(); // (component, arch)
+
+    for deb in debs {
+        let ctl = deb_control(deb)?;
+        let component = match &opts.component {
+            Some(c) => c.clone(),
+            None if conf.components.len() == 1 => conf.components[0].clone(),
+            None => {
+                return Err(IncludeError::NoComponent(format!(
+                    "{} ({})",
+                    ctl.package, ctl.section
+                )))
+            }
+        };
+        if !conf.components.iter().any(|c| c == &component) {
+            return Err(IncludeError::Control(format!(
+                "component {component:?} not in conf Components"
+            )));
+        }
+        if let Some(a) = &opts.arch {
+            if &ctl.architecture != a && ctl.architecture != "all" {
+                return Err(IncludeError::BadArchitecture(format!(
+                    "{} is {}, not {a}",
+                    ctl.package, ctl.architecture
+                )));
+            }
+        }
+        if ctl.architecture != "all" && !conf.architectures.iter().any(|a| a == &ctl.architecture) {
+            return Err(IncludeError::BadArchitecture(format!(
+                "{} ({}) not in Architectures",
+                ctl.package, ctl.architecture
+            )));
+        }
+
+        let filename = deb
+            .file_name()
+            .ok_or_else(|| IncludeError::Deb(format!("{}: no filename", deb.display())))?
+            .to_string_lossy()
+            .to_string();
+        let rel = pool_path(&component, &ctl.source_name, &filename);
+        let dest = root.join(&rel);
+        if let Some(p) = dest.parent() {
+            fs::create_dir_all(p)
+                .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", p.display())))?;
+        }
+        fs::copy(deb, &dest).map_err(|e| {
+            IncludeError::Io(format!("copy {} -> {}: {e}", deb.display(), dest.display()))
+        })?;
+
+        for arch in &conf.architectures {
+            if arch == "all" {
+                continue;
+            }
+            if ctl.architecture == "all" || ctl.architecture == *arch {
+                let pair = (component.clone(), arch.clone());
+                if !touched.contains(&pair) {
+                    touched.push(pair);
+                }
+            }
+        }
+    }
+
+    let mut written = Vec::new();
+    for (component, arch) in touched {
+        written.push(regenerate_packages_index(&root, conf, &component, &arch)?);
+    }
+    Ok(written)
+}
+
+/// Regenerate `dists/<codename>/<component>/binary-<arch>/Packages[.gz]`
+/// from every `.deb` under `pool/<component>/` matching `arch` or `all`.
+fn regenerate_packages_index(
+    root: &Path,
+    conf: &Conf,
+    component: &str,
+    arch: &str,
+) -> Result<String, IncludeError> {
+    let mut debs = Vec::new();
+    collect_debs(&root.join("pool").join(component), &mut debs)?;
+
+    let mut entries = Vec::new();
+    for p in debs {
+        let ctl = deb_control(&p)?;
+        if ctl.architecture != arch && ctl.architecture != "all" {
+            continue;
+        }
+        let rel = p
+            .strip_prefix(root)
+            .map_err(|e| IncludeError::Io(e.to_string()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let size = fs::metadata(&p)
+            .map_err(|e| IncludeError::Io(format!("stat {}: {e}", p.display())))?
+            .len();
+        entries.push(IndexEntry {
+            package: ctl.package,
+            version: ctl.version,
+            stanza: ctl.stanza,
+            filename: rel,
+            size,
+            md5: file_sum("md5sum", &p)?,
+            sha1: file_sum("sha1sum", &p)?,
+            sha256: file_sum("sha256sum", &p)?,
+        });
+    }
+    entries.sort_by(|a, b| {
+        a.package
+            .cmp(&b.package)
+            .then_with(|| version_cmp(&a.version, &b.version))
+            .then_with(|| a.filename.cmp(&b.filename))
+    });
+
+    let mut text = String::new();
+    for e in &entries {
+        text.push_str(&e.stanza);
+        text.push_str(&format!(
+            "\nFilename: {}\nSize: {}\nMD5sum: {}\nSHA1: {}\nSHA256: {}\n\n",
+            e.filename, e.size, e.md5, e.sha1, e.sha256
+        ));
+    }
+
+    let dir = root
+        .join("dists")
+        .join(&conf.codename)
+        .join(component)
+        .join(format!("binary-{arch}"));
+    fs::create_dir_all(&dir)
+        .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dir.display())))?;
+    let plain = dir.join("Packages");
+    fs::write(&plain, &text)
+        .map_err(|e| IncludeError::Io(format!("write {}: {e}", plain.display())))?;
+    // Packages.gz via system gzip (this crate has no compression deps).
+    let gz = dir.join("Packages.gz");
+    let file = fs::File::create(&gz)
+        .map_err(|e| IncludeError::Io(format!("create {}: {e}", gz.display())))?;
+    let status = Command::new("gzip")
+        .arg("-n")
+        .arg("-c")
+        .arg(&plain)
+        .stdout(file)
+        .status()
+        .map_err(|e| IncludeError::Io(format!("cannot run gzip: {e}")))?;
+    if !status.success() {
+        return Err(IncludeError::Io("gzip failed".to_string()));
+    }
+    Ok(format!(
+        "dists/{}/{}/binary-{arch}/Packages",
+        conf.codename, component
+    ))
+}
+
+/// Depth-first walk collecting `*.deb` files under `dir`.
+fn collect_debs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), IncludeError> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let mut entries = fs::read_dir(dir)
+        .map_err(|e| IncludeError::Io(format!("read_dir {}: {e}", dir.display())))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| IncludeError::Io(e.to_string()))?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let p = e.path();
+        if p.is_dir() {
+            collect_debs(&p, out)?;
+        } else if p.extension().is_some_and(|x| x == "deb") {
+            out.push(p);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_cmp_dpdp_ordering() {
+        use std::cmp::Ordering::*;
+        assert_eq!(version_cmp("1.0", "1.0"), Equal);
+        assert_eq!(version_cmp("1.0", "1.1"), Less);
+        assert_eq!(version_cmp("1.10", "1.9"), Greater);
+        assert_eq!(version_cmp("1:1.0", "2:0.1"), Less); // epoch wins
+        assert_eq!(version_cmp("1.0~beta", "1.0"), Less); // tilde lowest
+        assert_eq!(version_cmp("1.0-1", "1.0-2"), Less); // revision
+        assert_eq!(version_cmp("1.0-1", "1.0"), Greater); // revision > none
+        assert_eq!(version_cmp("0.9.8", "0.9.10"), Less);
+    }
+}

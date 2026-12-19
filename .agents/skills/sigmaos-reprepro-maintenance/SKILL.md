@@ -1,6 +1,6 @@
 ---
 name: sigmaos-reprepro-maintenance
-description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model"
+description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb pool copy + Packages index regeneration"
 ---
 
 # SigmaOS-reprepro Maintenance & Parity Skill
@@ -10,12 +10,12 @@ Use this skill whenever modifying `SigmaOS-reprepro` code, manifests, tests, or 
 ## 1. Current Component Status (Observed)
 
 - **Component:** `SigmaOS-reprepro` · **Version:** `0.1.0` · **Category:** `packaging` · **Maturity:** `stable`
-- **Primary Language:** `Rust` · **Source Files:** 2 (653 non-empty LOC) · **Dedicated Test Files:** 0
+- **Primary Language:** `Rust` · **Source Files:** 3 · **Dedicated Test Files:** 2
 - **Rust Safety Guard (`#![forbid(unsafe_code)]`):** Yes
 - **Provides:** `reprepro`, `sigmaos-reprepro`
 - **Depends On:** None declared
-- **Test Evidence:** cargo test: 12 unit tests green; clippy -D warnings clean; fmt clean
-- **Next Milestone:** index generation + .deb/.dsc ingestion into pool/; Release checksum sections; GPG signing hooks
+- **Test Evidence:** cargo test: 13 unit + 4 integration tests green (includedeb end-to-end vs real dpkg-deb fixtures); clippy -D warnings clean; fmt clean
+- **Next Milestone:** .dsc/.changes ingestion (includedsc/includechanges); Release checksum sections + by-hash copies; GPG signing hooks; override-file support for includedeb
 
 ## 2. Source of Truth
 
