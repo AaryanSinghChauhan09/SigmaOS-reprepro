@@ -330,3 +330,55 @@ fn includedeb_uses_override_file_for_component() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn includedeb_writes_pdiff_on_index_change() {
+    // Arrange
+    let root = temp_root();
+    let conf = write_conf(&root);
+    let deb1 = build_deb(&root, "sigmaos-pd1", "1.0-1", "amd64");
+    let bin = env!("CARGO_BIN_EXE_reprepro");
+    let idx_dir = root.join("dists/trixie-sigmaos/main/binary-amd64");
+
+    // Act 1: first include — no predecessor, so no pdiff.
+    let out = Command::new(bin)
+        .arg(format!("--conf={}", conf.display()))
+        .args(["includedeb", "trixie-sigmaos"])
+        .arg(&deb1)
+        .output()
+        .expect("run includedeb 1");
+    assert!(out.status.success());
+    assert!(!idx_dir.join("Packages.diff.gz").exists());
+
+    // Act 2: second include changes the index → Packages.diff.gz appears.
+    let deb2 = build_deb(&root, "sigmaos-pd2", "1.0-1", "amd64");
+    let out = Command::new(bin)
+        .arg(format!("--conf={}", conf.display()))
+        .args(["includedeb", "trixie-sigmaos"])
+        .arg(&deb2)
+        .output()
+        .expect("run includedeb 2");
+    assert!(out.status.success());
+    let diff_gz = idx_dir.join("Packages.diff.gz");
+    assert!(diff_gz.is_file(), "Packages.diff.gz missing");
+
+    // Assert: gzipped unified diff with a//b labels and new stanza.
+    let zcat = Command::new("zcat").arg(&diff_gz).output().expect("zcat");
+    assert!(zcat.status.success());
+    let diff = String::from_utf8_lossy(&zcat.stdout);
+    assert!(diff.contains("--- a/Packages"));
+    assert!(diff.contains("+++ b/Packages"));
+    assert!(diff.contains("Package: sigmaos-pd2"));
+
+    // Act 3: identical re-include → stale pdiff removed.
+    let out = Command::new(bin)
+        .arg(format!("--conf={}", conf.display()))
+        .args(["includedeb", "trixie-sigmaos"])
+        .arg(&deb2)
+        .output()
+        .expect("run includedeb 3");
+    assert!(out.status.success());
+    assert!(!diff_gz.exists(), "stale Packages.diff.gz not removed");
+
+    let _ = fs::remove_dir_all(&root);
+}

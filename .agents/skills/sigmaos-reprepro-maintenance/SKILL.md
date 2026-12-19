@@ -1,6 +1,6 @@
 ---
 name: sigmaos-reprepro-maintenance
-description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + Packages/Sources/Contents/Release indices + by-hash + GPG signing + conf/override component resolution"
+description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + Packages/Sources/Contents/Release indices + pdiffs + by-hash + GPG signing + conf/override component resolution"
 ---
 
 # SigmaOS-reprepro Maintenance & Parity Skill
@@ -14,8 +14,8 @@ Use this skill whenever modifying `SigmaOS-reprepro` code, manifests, tests, or 
 - **Rust Safety Guard (`#![forbid(unsafe_code)]`):** Yes
 - **Provides:** `reprepro`, `sigmaos-reprepro`
 - **Depends On:** None declared
-- **Test Evidence:** cargo test: 13 unit + 7 integration tests green; clippy -D warnings clean; fmt clean
-- **Next Milestone:** update/pull (remote fetching); pdiffs; Contents-source indices
+- **Test Evidence:** cargo test: 13 unit + 13 integration tests green; clippy -D warnings clean; fmt clean
+- **Next Milestone:** update/pull (remote fetching); Contents-source indices
 
 ## 2. Source of Truth
 

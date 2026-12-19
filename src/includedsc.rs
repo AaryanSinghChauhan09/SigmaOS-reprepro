@@ -19,7 +19,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::includedeb::{
-    finish_distribution, version_cmp, write_index_byhash, IncludeError, IncludeOpts,
+    finish_distribution, maybe_write_pdiff, version_cmp, write_index_byhash, IncludeError,
+    IncludeOpts,
 };
 use crate::{pool_path, Conf};
 
@@ -267,6 +268,7 @@ fn regenerate_sources_index(
     fs::create_dir_all(&dir)
         .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dir.display())))?;
     let plain = dir.join("Sources");
+    let old = fs::read_to_string(&plain).ok();
     fs::write(&plain, &text)
         .map_err(|e| IncludeError::Io(format!("write {}: {e}", plain.display())))?;
     let gz = dir.join("Sources.gz");
@@ -282,6 +284,7 @@ fn regenerate_sources_index(
     if !status.success() {
         return Err(IncludeError::Io("gzip failed".to_string()));
     }
+    maybe_write_pdiff(&dir, "Sources", old.as_deref(), &text, conf)?;
     write_index_byhash(&dir)?;
     Ok(format!(
         "dists/{}/{}/source/Sources",

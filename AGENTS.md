@@ -33,7 +33,7 @@ cargo fmt --check
   sort), plus `by-hash/<ALGO>/<hash>` copies of `Packages`/`Packages.gz`
   (rebuilt wholesale each run); `release_byhash` does the same for `Release`/`InRelease`/`Release.gpg` under `dists/<codename>/by-hash/`. Component: `-C` wins, else
   single-component conf; `arch:all` debs enter every arch index.
-  `includedsc` (`src/includedsc.rs`) ingests `.dsc` + md5-verified payload files into `pool/` and regenerates `Sources`/`Sources.gz` + `source/by-hash/`; `includechanges` shares the same ingestion path for `.changes` upload sets; `Contents-<arch>` indices generate when `Contents: Contents` is set (flat path→section/pkg table); `conf/override` deb822 stanzas resolve component selection when `-C` is absent on multi-component confs; `update`/`pull` and pdiffs are not yet handled; `SignWith`
+  `includedsc` (`src/includedsc.rs`) ingests `.dsc` + md5-verified payload files into `pool/` and regenerates `Sources`/`Sources.gz` + `source/by-hash/`; `includechanges` shares the same ingestion path for `.changes` upload sets; `Contents-<arch>` indices generate when `Contents: Contents` is set (flat path→section/pkg table); `conf/override` deb822 stanzas resolve component selection when `-C` is absent on multi-component confs; pdiffs (`<name>.diff.gz` unified diffs) generate on index change when `Pdiffs:` is set; `update`/`pull` are not yet handled; `SignWith`
   keys trigger InRelease/Release.gpg signing via `gpg --batch`.
 
 ## Repository Skill

@@ -704,6 +704,7 @@ pub(crate) fn regenerate_packages_index(
     fs::create_dir_all(&dir)
         .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dir.display())))?;
     let plain = dir.join("Packages");
+    let old = fs::read_to_string(&plain).ok();
     fs::write(&plain, &text)
         .map_err(|e| IncludeError::Io(format!("write {}: {e}", plain.display())))?;
     // Packages.gz via system gzip (this crate has no compression deps).
@@ -723,12 +724,82 @@ pub(crate) fn regenerate_packages_index(
 
     // by-hash/ copies: apt fetches indices via
     // dists/<codename>/<component>/binary-<arch>/by-hash/<ALGO>/<hash>.
+    maybe_write_pdiff(&dir, "Packages", old.as_deref(), &text, conf)?;
     write_index_byhash(&dir)?;
 
     Ok(format!(
         "dists/{}/{}/binary-{arch}/Packages",
         conf.codename, component
     ))
+}
+
+/// Write `<name>.diff.gz` — a gzipped unified diff of the previous index
+/// text vs the new one — when `conf.pdiffs` is set and the content
+/// changed. Removes a stale diff when the index is unchanged or had no
+/// predecessor. `name` is the index basename (e.g. `Packages`).
+pub(crate) fn maybe_write_pdiff(
+    dir: &Path,
+    name: &str,
+    old: Option<&str>,
+    new: &str,
+    conf: &Conf,
+) -> Result<(), IncludeError> {
+    if !conf.pdiffs {
+        return Ok(());
+    }
+    let diff_path = dir.join(format!("{name}.diff.gz"));
+    let Some(old) = old else {
+        fs::remove_file(&diff_path).ok();
+        return Ok(());
+    };
+    if old == new {
+        fs::remove_file(&diff_path).ok();
+        return Ok(());
+    }
+    let old_path = dir.join(format!(".{name}.pdiff-old"));
+    fs::write(&old_path, old)
+        .map_err(|e| IncludeError::Io(format!("write {}: {e}", old_path.display())))?;
+    let out = Command::new("diff")
+        .arg("-u")
+        .arg("--label")
+        .arg(format!("a/{name}"))
+        .arg("--label")
+        .arg(format!("b/{name}"))
+        .arg(&old_path)
+        .arg(dir.join(name))
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run diff: {e}")))?;
+    fs::remove_file(&old_path).ok();
+    // diff exits 1 when files differ — that is the expected case.
+    if !matches!(out.status.code(), Some(0) | Some(1)) {
+        return Err(IncludeError::Io(format!(
+            "diff failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )));
+    }
+    let mut child = Command::new("gzip")
+        .arg("-n")
+        .arg("-c")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| IncludeError::Io(format!("cannot run gzip: {e}")))?;
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(&out.stdout)
+        .map_err(|e| IncludeError::Io(format!("write gzip stdin: {e}")))?;
+    let gz = child
+        .wait_with_output()
+        .map_err(|e| IncludeError::Io(format!("gzip wait: {e}")))?;
+    if !gz.status.success() {
+        return Err(IncludeError::Io("gzip failed".to_string()));
+    }
+    fs::write(&diff_path, &gz.stdout)
+        .map_err(|e| IncludeError::Io(format!("write {}: {e}", diff_path.display())))?;
+    Ok(())
 }
 
 /// Member paths of a `.deb`'s `data.tar` via `dpkg-deb --fsys-tarfile`
@@ -819,8 +890,16 @@ pub(crate) fn maybe_regenerate_contents(
     fs::create_dir_all(&dir)
         .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dir.display())))?;
     let gz = dir.join(format!("Contents-{arch}.gz"));
-    // Contents indices ship gzipped only.
+    // Contents indices ship gzipped only; the previous text is recovered
+    // by decompressing the existing .gz (the plain file is removed).
     let plain = dir.join(format!("Contents-{arch}"));
+    let old = Command::new("gzip")
+        .arg("-dc")
+        .arg(&gz)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok());
     fs::write(&plain, &text)
         .map_err(|e| IncludeError::Io(format!("write {}: {e}", plain.display())))?;
     let file = fs::File::create(&gz)
@@ -836,6 +915,13 @@ pub(crate) fn maybe_regenerate_contents(
         return Err(IncludeError::Io("gzip failed".to_string()));
     }
     fs::remove_file(&plain).ok();
+    maybe_write_pdiff(
+        &dir,
+        &format!("Contents-{arch}"),
+        old.as_deref(),
+        &text,
+        conf,
+    )?;
     write_index_byhash(&dir)?;
     Ok(Some(format!(
         "dists/{}/{}/binary-{arch}/Contents-{arch}.gz",
