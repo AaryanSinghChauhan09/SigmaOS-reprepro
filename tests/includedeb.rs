@@ -104,6 +104,17 @@ fn includedeb_places_deb_and_writes_packages_index() {
         .join("dists/trixie-sigmaos/main/binary-amd64/Packages.gz")
         .is_file());
 
+    // Release file with checksum sections over the generated indices.
+    let release =
+        fs::read_to_string(root.join("dists/trixie-sigmaos/Release")).expect("read Release");
+    assert!(release.contains("Codename: trixie-sigmaos"));
+    assert!(release.contains("MD5Sum:\n "));
+    assert!(release.contains("SHA256:\n "));
+    assert!(release.contains("main/binary-amd64/Packages.gz"));
+    assert!(release.contains("main/binary-arm64/Packages"));
+    // The Release file must not checksum itself.
+    assert!(!release.contains(" Release\n"));
+
     // arm64 index contains only the arch:all deb
     let pkgs_arm = fs::read_to_string(root.join("dists/trixie-sigmaos/main/binary-arm64/Packages"))
         .expect("read arm64 Packages");

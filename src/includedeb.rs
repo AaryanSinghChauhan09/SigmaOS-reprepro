@@ -6,9 +6,11 @@
 //! - Component selection: `-C/--component` wins; with a single configured
 //!   component it is used automatically; otherwise the command fails and
 //!   asks for `-C` (override-file section guessing is not implemented).
-//! - Index regeneration covers `Packages`/`Packages.gz` only. `Release`,
-//!   `InRelease`, by-hash copies, `Contents`, and pdiffs remain the
-//!   caller's/maintainer's step.
+//! - Index regeneration covers `Packages`/`Packages.gz` plus an unsigned
+//!   `dists/<codename>/Release` with `MD5Sum`/`SHA1`/`SHA256` sections
+//!   (verified consumable by `apt-get update`/`install` on `trusted=yes`
+//!   sources). `InRelease`/`Release.gpg` signing, by-hash copies,
+//!   `Contents`, and pdiffs remain external steps.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -319,7 +321,101 @@ pub fn include_debs(
     for (component, arch) in touched {
         written.push(regenerate_packages_index(&root, conf, &component, &arch)?);
     }
+    written.push(regenerate_release(&root, conf)?);
     Ok(written)
+}
+
+/// Collect every file under `dir` except `Release*`, `InRelease`, and
+/// `by-hash/` contents — the set a Release file checksums.
+fn collect_release_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), IncludeError> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    let mut entries = fs::read_dir(dir)
+        .map_err(|e| IncludeError::Io(format!("read_dir {}: {e}", dir.display())))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| IncludeError::Io(e.to_string()))?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let p = e.path();
+        if p.is_dir() {
+            if e.file_name() != "by-hash" {
+                collect_release_files(&p, out)?;
+            }
+        } else {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !(name == "Release"
+                || name == "Release.gpg"
+                || name == "InRelease"
+                || name.starts_with("Release."))
+            {
+                out.push(p);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// RFC-2822 UTC date via system `date` (no time-formatting deps).
+fn http_date() -> Result<String, IncludeError> {
+    let out = Command::new("date")
+        .args(["-u", "+%a, %d %b %Y %H:%M:%S UTC"])
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run date: {e}")))?;
+    if !out.status.success() {
+        return Err(IncludeError::Io("date failed".to_string()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Regenerate `dists/<codename>/Release` (unsigned) with `MD5Sum`,
+/// `SHA1`, and `SHA256` sections over every index file present.
+/// Signing (`Release.gpg`/`InRelease`) remains an external step.
+fn regenerate_release(root: &Path, conf: &Conf) -> Result<String, IncludeError> {
+    let dists_dir = root.join("dists").join(&conf.codename);
+    let mut files = Vec::new();
+    collect_release_files(&dists_dir, &mut files)?;
+    files.sort();
+
+    let mut md5 = String::new();
+    let mut sha1 = String::new();
+    let mut sha256 = String::new();
+    for f in &files {
+        let rel = f
+            .strip_prefix(&dists_dir)
+            .map_err(|e| IncludeError::Io(e.to_string()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let size = fs::metadata(f)
+            .map_err(|e| IncludeError::Io(format!("stat {}: {e}", f.display())))?
+            .len();
+        md5.push_str(&format!(" {} {} {}\n", file_sum("md5sum", f)?, size, rel));
+        sha1.push_str(&format!(" {} {} {}\n", file_sum("sha1sum", f)?, size, rel));
+        sha256.push_str(&format!(
+            " {} {} {}\n",
+            file_sum("sha256sum", f)?,
+            size,
+            rel
+        ));
+    }
+
+    let mut text = crate::render_release_header(conf);
+    text.push_str(&format!("Date: {}\n", http_date()?));
+    // Checksum sections stay in the same deb822 paragraph — a blank line
+    // here would end the stanza and apt would ignore the hashes.
+    text.push_str("MD5Sum:\n");
+    text.push_str(&md5);
+    text.push_str("SHA1:\n");
+    text.push_str(&sha1);
+    text.push_str("SHA256:\n");
+    text.push_str(&sha256);
+
+    let release = dists_dir.join("Release");
+    fs::create_dir_all(&dists_dir)
+        .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dists_dir.display())))?;
+    fs::write(&release, &text)
+        .map_err(|e| IncludeError::Io(format!("write {}: {e}", release.display())))?;
+    Ok(format!("dists/{}/Release", conf.codename))
 }
 
 /// Regenerate `dists/<codename>/<component>/binary-<arch>/Packages[.gz]`

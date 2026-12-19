@@ -32,8 +32,11 @@ reprepro [-b DIR] [-C comp] [-A arch] includedeb CODEBIENAME DEB...
 `Architectures:` validated), then regenerates
 `dists/<codename>/<component>/binary-<arch>/Packages` + `Packages.gz`
 for every affected component/arch — `arch:all` debs land in each arch
-index. `Release`/`InRelease`, by-hash copies, `Contents`, and pdiffs
-are not yet regenerated.
+index — and regenerates `dists/<codename>/Release` with `MD5Sum`/`SHA1`/
+`SHA256` sections over all index files. The result is apt-consumable
+(verified with `apt-get update`/`install` against a `file://` repo).
+`InRelease`/`Release.gpg` signing, by-hash copies, `Contents`, and
+pdiffs are not yet generated.
 
 Default conf path: `reprepro.conf` in the working directory; `-b DIR` selects `DIR/conf/distributions` (or `DIR/reprepro.conf`), matching the reprepro basedir layout used by `SigmaOS-pkgs-deb`.
 
