@@ -401,6 +401,11 @@ pub fn include_changes(
             written.push(crate::includedeb::regenerate_packages_index(
                 &root, conf, component, arch,
             )?);
+            if let Some(p) =
+                crate::includedeb::maybe_regenerate_contents(&root, conf, component, arch)?
+            {
+                written.push(p);
+            }
         }
         written.push(regenerate_sources_index(&root, conf, component)?);
     }
