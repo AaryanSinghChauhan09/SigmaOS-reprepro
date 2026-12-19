@@ -31,8 +31,9 @@ cargo fmt --check
   `dists/<codename>/<component>/binary-<arch>/Packages[.gz]` (md5/sha1/
   sha256 via coreutils, `gzip -n` for .gz, dpkg version ordering for
   sort). Component: `-C` wins, else single-component conf; `arch:all`
-  debs enter every arch index. Release/by-hash/Contents/pdiffs and
-  override files are not yet handled.
+  debs enter every arch index. by-hash/Contents/pdiffs and
+  override files are not yet handled; `SignWith` keys trigger
+  InRelease/Release.gpg signing via `gpg --batch`.
 
 ## Repository Skill
 

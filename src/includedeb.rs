@@ -321,7 +321,65 @@ pub fn include_debs(
     for (component, arch) in touched {
         written.push(regenerate_packages_index(&root, conf, &component, &arch)?);
     }
-    written.push(regenerate_release(&root, conf)?);
+    let release_rel = regenerate_release(&root, conf)?;
+    written.push(release_rel);
+    if !conf.sign_with.is_empty() {
+        written.extend(sign_release(&root, conf)?);
+    }
+    Ok(written)
+}
+
+/// Sign `dists/<codename>/Release` for every `SignWith` key: the first
+/// key produces `InRelease` (clearsign) and `Release.gpg` (detached);
+/// additional keys produce `InRelease.<key>`/`Release.gpg.<key>`.
+/// Uses `gpg --batch` honoring `GNUPGHOME`.
+pub fn sign_release(root: &Path, conf: &Conf) -> Result<Vec<String>, IncludeError> {
+    let release = root.join("dists").join(&conf.codename).join("Release");
+    if !release.is_file() {
+        return Err(IncludeError::Io(format!(
+            "cannot sign: {} missing",
+            release.display()
+        )));
+    }
+    let mut written = Vec::new();
+    for (i, key) in conf.sign_with.iter().enumerate() {
+        let suffix = if i == 0 {
+            String::new()
+        } else {
+            format!(".{key}")
+        };
+        let inrelease = root
+            .join("dists")
+            .join(&conf.codename)
+            .join(format!("InRelease{suffix}"));
+        let gpg = root
+            .join("dists")
+            .join(&conf.codename)
+            .join(format!("Release.gpg{suffix}"));
+        for (out, args) in [
+            (
+                &inrelease,
+                vec!["--batch", "--yes", "--clearsign", "--local-user"],
+            ),
+            (
+                &gpg,
+                vec!["--batch", "--yes", "--detach-sign", "--local-user"],
+            ),
+        ] {
+            let mut cmd = Command::new("gpg");
+            cmd.args(args).arg(key).arg("-o").arg(out).arg(&release);
+            let st = cmd
+                .status()
+                .map_err(|e| IncludeError::Io(format!("cannot run gpg: {e}")))?;
+            if !st.success() {
+                return Err(IncludeError::Io(format!(
+                    "gpg signing with {key} failed ({st})"
+                )));
+            }
+        }
+        written.push(format!("dists/{}/InRelease{suffix}", conf.codename));
+        written.push(format!("dists/{}/Release.gpg{suffix}", conf.codename));
+    }
     Ok(written)
 }
 
@@ -347,7 +405,8 @@ fn collect_release_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), Inclu
             if !(name == "Release"
                 || name == "Release.gpg"
                 || name == "InRelease"
-                || name.starts_with("Release."))
+                || name.starts_with("Release.")
+                || name.starts_with("InRelease."))
             {
                 out.push(p);
             }
