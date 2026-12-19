@@ -41,7 +41,7 @@ index — and regenerates `dists/<codename>/Release` with `MD5Sum`/`SHA1`/
 When the conf sets `SignWith:`, `includedeb` also produces `InRelease`
 (clearsign) and `Release.gpg` (detached) via `gpg --batch`; extra keys
 get `.<key>`-suffixed variants. `reprepro sign CODEBIENAME` re-signs an
-existing `Release`. `by-hash/` copies are generated for `Packages`/`Packages.gz`/`Sources`/`Sources.gz` indices and for `Release`/`InRelease`/`Release.gpg`; `includedsc` ingests `.dsc` files (+ md5-verified payloads) into `pool/` and regenerates `Sources` indices. `Contents` indices, `includechanges` ingests `.changes` upload sets (deb+dsc+tarballs, md5-verified) into `pool/` and regenerates `Packages`+`Sources`; pdiffs are not yet
+existing `Release`. `by-hash/` copies are generated for `Packages`/`Packages.gz`/`Sources`/`Sources.gz` indices and for `Release`/`InRelease`/`Release.gpg`; `includedsc` ingests `.dsc` files (+ md5-verified payloads) into `pool/` and regenerates `Sources` indices. `Contents` indices, `includechanges` ingests `.changes` upload sets (deb+dsc+tarballs, md5-verified) into `pool/` and regenerates `Packages`+`Sources`; `Contents-<arch>` indices are generated when the conf sets `Contents: Contents`; pdiffs and `update`/`pull` are not yet
 generated. Verified: `apt-get update`/`install` against a `signed-by`
 keyring accepts the signed repo.
 

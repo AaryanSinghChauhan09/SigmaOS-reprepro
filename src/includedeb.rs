@@ -320,6 +320,9 @@ pub fn include_debs(
     let mut written = Vec::new();
     for (component, arch) in touched {
         written.push(regenerate_packages_index(&root, conf, &component, &arch)?);
+        if let Some(p) = maybe_regenerate_contents(&root, conf, &component, &arch)? {
+            written.push(p);
+        }
     }
     written.extend(finish_distribution(&root, conf)?);
     Ok(written)
@@ -659,6 +662,118 @@ pub(crate) fn regenerate_packages_index(
         "dists/{}/{}/binary-{arch}/Packages",
         conf.codename, component
     ))
+}
+
+/// Member paths of a `.deb`'s `data.tar` via `dpkg-deb --fsys-tarfile`
+/// piped to `tar -t`. Names are normalized (leading `./` stripped).
+fn deb_member_list(deb: &Path) -> Result<Vec<String>, IncludeError> {
+    use std::process::Stdio;
+    let mut dpkg = Command::new("dpkg-deb")
+        .arg("--fsys-tarfile")
+        .arg(deb)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| IncludeError::Io(format!("cannot run dpkg-deb: {e}")))?;
+    let out = Command::new("tar")
+        .arg("-t")
+        .stdin(dpkg.stdout.take().expect("piped stdout"))
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run tar: {e}")))?;
+    let st = dpkg
+        .wait()
+        .map_err(|e| IncludeError::Io(format!("dpkg-deb wait: {e}")))?;
+    if !st.success() || !out.status.success() {
+        return Err(IncludeError::Io(format!(
+            "cannot list members of {}",
+            deb.display()
+        )));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let p = l.trim().trim_start_matches("./");
+            if p.is_empty() || p == "." {
+                None
+            } else {
+                Some(p.trim_end_matches('/').to_string())
+            }
+        })
+        .collect())
+}
+
+/// Regenerate `Contents-<arch>.gz` for a component/arch when the conf
+/// enables `Contents:` indices. Flat two-column table:
+/// `path<ws>section/pkg[,section/pkg...]` sorted by path.
+pub(crate) fn maybe_regenerate_contents(
+    root: &Path,
+    conf: &Conf,
+    component: &str,
+    arch: &str,
+) -> Result<Option<String>, IncludeError> {
+    if !conf.contents.iter().any(|c| c == "Contents") {
+        return Ok(None);
+    }
+    let mut debs = Vec::new();
+    collect_debs(&root.join("pool").join(component), &mut debs)?;
+
+    // path -> qualified package names ("section/package").
+    let mut table: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for p in debs {
+        let ctl = deb_control(&p)?;
+        if ctl.architecture != arch && ctl.architecture != "all" {
+            continue;
+        }
+        let qname = if ctl.section.is_empty() {
+            ctl.package.clone()
+        } else {
+            format!("{}/{}", ctl.section, ctl.package)
+        };
+        for member in deb_member_list(&p)? {
+            let names = table.entry(member).or_default();
+            if !names.contains(&qname) {
+                names.push(qname.clone());
+            }
+        }
+    }
+    for names in table.values_mut() {
+        names.sort();
+    }
+
+    let mut text = String::new();
+    for (path, names) in &table {
+        text.push_str(&format!("{path:<55} {}\n", names.join(",")));
+    }
+
+    let dir = root
+        .join("dists")
+        .join(&conf.codename)
+        .join(component)
+        .join(format!("binary-{arch}"));
+    fs::create_dir_all(&dir)
+        .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dir.display())))?;
+    let gz = dir.join(format!("Contents-{arch}.gz"));
+    // Contents indices ship gzipped only.
+    let plain = dir.join(format!("Contents-{arch}"));
+    fs::write(&plain, &text)
+        .map_err(|e| IncludeError::Io(format!("write {}: {e}", plain.display())))?;
+    let file = fs::File::create(&gz)
+        .map_err(|e| IncludeError::Io(format!("create {}: {e}", gz.display())))?;
+    let status = Command::new("gzip")
+        .arg("-n")
+        .arg("-c")
+        .arg(&plain)
+        .stdout(file)
+        .status()
+        .map_err(|e| IncludeError::Io(format!("cannot run gzip: {e}")))?;
+    if !status.success() {
+        return Err(IncludeError::Io("gzip failed".to_string()));
+    }
+    fs::remove_file(&plain).ok();
+    write_index_byhash(&dir)?;
+    Ok(Some(format!(
+        "dists/{}/{}/binary-{arch}/Contents-{arch}.gz",
+        conf.codename, component
+    )))
 }
 
 /// Depth-first walk collecting `*.deb` files under `dir`.
