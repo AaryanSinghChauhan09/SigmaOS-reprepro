@@ -1,6 +1,6 @@
 ---
 name: sigmaos-reprepro-maintenance
-description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb pool copy + Packages index regeneration"
+description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb pool copy + Packages/Release index regeneration + by-hash copies"
 ---
 
 # SigmaOS-reprepro Maintenance & Parity Skill
@@ -15,7 +15,7 @@ Use this skill whenever modifying `SigmaOS-reprepro` code, manifests, tests, or 
 - **Provides:** `reprepro`, `sigmaos-reprepro`
 - **Depends On:** None declared
 - **Test Evidence:** cargo test: 13 unit + 4 integration tests green (includedeb end-to-end vs real dpkg-deb fixtures); clippy -D warnings clean; fmt clean
-- **Next Milestone:** .dsc/.changes ingestion (includedsc/includechanges); Release checksum sections + by-hash copies; GPG signing hooks; override-file support for includedeb
+- **Next Milestone:** .dsc/.changes ingestion (includedsc/includechanges); override-file support for includedeb; Contents indices; Release-level by-hash
 
 ## 2. Source of Truth
 

@@ -553,6 +553,33 @@ fn regenerate_packages_index(
     if !status.success() {
         return Err(IncludeError::Io("gzip failed".to_string()));
     }
+
+    // by-hash/ copies: apt fetches indices via
+    // dists/<codename>/<component>/binary-<arch>/by-hash/<ALGO>/<hash>.
+    // Rebuild the directory wholesale so stale hashes cannot linger.
+    let by_hash = dir.join("by-hash");
+    if by_hash.exists() {
+        fs::remove_dir_all(&by_hash)
+            .map_err(|e| IncludeError::Io(format!("rm {}: {e}", by_hash.display())))?;
+    }
+    for (name, tool) in [
+        ("Packages", "md5sum"),
+        ("Packages", "sha1sum"),
+        ("Packages", "sha256sum"),
+        ("Packages.gz", "md5sum"),
+        ("Packages.gz", "sha1sum"),
+        ("Packages.gz", "sha256sum"),
+    ] {
+        let src = dir.join(name);
+        let algo = tool.trim_end_matches("sum").to_uppercase();
+        let hash = file_sum(tool, &src)?;
+        let dst_dir = by_hash.join(&algo);
+        fs::create_dir_all(&dst_dir)
+            .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dst_dir.display())))?;
+        fs::copy(&src, dst_dir.join(&hash))
+            .map_err(|e| IncludeError::Io(format!("copy {}: {e}", src.display())))?;
+    }
+
     Ok(format!(
         "dists/{}/{}/binary-{arch}/Packages",
         conf.codename, component
