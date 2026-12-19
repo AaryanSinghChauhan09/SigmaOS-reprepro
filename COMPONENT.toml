@@ -18,5 +18,5 @@ depends_on = []
 
 [maturity]
 status = "stable"
-test_evidence = "cargo test: 13 unit + 4 integration tests green (includedeb end-to-end vs real dpkg-deb fixtures); clippy -D warnings clean; fmt clean"
+test_evidence = "cargo test: 13 unit + 5 integration tests green (includedeb end-to-end vs real dpkg-deb fixtures, -b basedir mode); clippy -D warnings clean; fmt clean"
 next_milestone = ".dsc/.changes ingestion (includedsc/includechanges); Release checksum sections + by-hash copies; GPG signing hooks; override-file support for includedeb"
