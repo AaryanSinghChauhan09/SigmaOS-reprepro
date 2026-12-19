@@ -1,6 +1,6 @@
 ---
 name: sigmaos-reprepro-maintenance
-description: Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model
+description: "Maintain SigmaOS-reprepro (packaging): reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model"
 ---
 
 # SigmaOS-reprepro Maintenance & Parity Skill
