@@ -7,6 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use sigmaos_reprepro::includedeb::{include_debs, IncludeOpts};
 use sigmaos_reprepro::{index_paths, parse_conf, pool_path, render_release_header};
 
 const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
@@ -14,8 +15,12 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20  indices [FILE]        list every index path the repo should contain\n\
 \x20  release [FILE]        render the Release header fields\n\
 \x20  pool COMPONENT NAME FILE   print the pool/ path for a package file\n\
+\x20  includedeb [opts] CODEBIENAME DEB...\n\
+\x20      copy DEBs into pool/ and regenerate Packages indices\n\
 \x20options:\n\
 \x20      --conf=FILE       reprepro.conf path (default reprepro.conf)\n\
+\x20  -C, --component=NAME  force the component for includedeb\n\
+\x20  -A, --arch=ARCH       restrict includedeb to one architecture\n\
 \x20  -h, --help            this help\n";
 
 fn load(path: &PathBuf) -> Result<sigmaos_reprepro::Conf, String> {
@@ -26,10 +31,23 @@ fn load(path: &PathBuf) -> Result<sigmaos_reprepro::Conf, String> {
 
 fn main() -> ExitCode {
     let mut conf_path = PathBuf::from("reprepro.conf");
+    let mut component: Option<String> = None;
+    let mut arch: Option<String> = None;
     let mut args: Vec<String> = Vec::new();
-    for a in env::args().skip(1) {
+    let mut it = env::args().skip(1).peekable();
+    while let Some(a) = it.next() {
         if let Some(v) = a.strip_prefix("--conf=") {
             conf_path = PathBuf::from(v);
+        } else if a == "--conf" {
+            conf_path = PathBuf::from(it.next().unwrap_or_default());
+        } else if let Some(v) = a.strip_prefix("--component=") {
+            component = Some(v.to_string());
+        } else if a == "--component" || a == "-C" {
+            component = it.next();
+        } else if let Some(v) = a.strip_prefix("--arch=") {
+            arch = Some(v.to_string());
+        } else if a == "--arch" || a == "-A" {
+            arch = it.next();
         } else {
             args.push(a);
         }
@@ -37,6 +55,51 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
         eprint!("{USAGE}");
         return ExitCode::from(if args.is_empty() { 2 } else { 0 });
+    }
+
+    if args[0] == "includedeb" {
+        let rest = &args[1..];
+        if rest.len() < 2 {
+            eprintln!("reprepro: includedeb requires CODEBIENAME DEB...");
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+        let codename = &rest[0];
+        let debs: Vec<PathBuf> = rest[1..].iter().map(PathBuf::from).collect();
+        let conf = match load(&conf_path) {
+            Ok(mut c) => {
+                // The conf may be a single-distribution file; ensure the
+                // requested codename matches what it declares.
+                if c.codename != *codename && !c.codename.is_empty() {
+                    eprintln!(
+                        "reprepro: conf Codename {:?} does not match {codename:?}",
+                        c.codename
+                    );
+                    return ExitCode::from(1);
+                }
+                if c.codename.is_empty() {
+                    c.codename = codename.clone();
+                }
+                c
+            }
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let opts = IncludeOpts { component, arch };
+        return match include_debs(&conf_path, &conf, &debs, &opts) {
+            Ok(paths) => {
+                for p in paths {
+                    println!("{p}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                ExitCode::from(1)
+            }
+        };
     }
 
     match args[0].as_str() {

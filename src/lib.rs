@@ -10,6 +10,8 @@
 
 use std::collections::BTreeMap;
 
+pub mod includedeb;
+
 /// Errors raised while parsing `reprepro.conf`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfError {
