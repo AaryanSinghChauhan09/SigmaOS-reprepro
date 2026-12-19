@@ -145,7 +145,7 @@ fn file_sum(algo: &str, path: &Path) -> Result<String, IncludeError> {
 }
 
 /// dpkg version ordering (`dpkg --compare-versions` semantics).
-fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     let (ea, ra) = split_epoch(a);
     let (eb, rb) = split_epoch(b);
     ea.cmp(&eb).then_with(|| vercmp(ra, rb))
@@ -218,7 +218,7 @@ fn upstream_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// Resolve the repository root from the conf path:
 /// `<root>/conf/distributions` → `<root>`; `<root>/reprepro.conf` → `<root>`.
-fn repo_root(conf_path: &Path) -> PathBuf {
+pub(crate) fn repo_root(conf_path: &Path) -> PathBuf {
     let parent = conf_path.parent().unwrap_or(Path::new("."));
     if parent.file_name().is_some_and(|n| n == "conf") {
         parent.parent().unwrap_or(parent).to_path_buf()
@@ -321,13 +321,59 @@ pub fn include_debs(
     for (component, arch) in touched {
         written.push(regenerate_packages_index(&root, conf, &component, &arch)?);
     }
-    let release_rel = regenerate_release(&root, conf)?;
-    written.push(release_rel);
-    if !conf.sign_with.is_empty() {
-        written.extend(sign_release(&root, conf)?);
-    }
-    written.extend(release_byhash(&root, conf)?);
+    written.extend(finish_distribution(&root, conf)?);
     Ok(written)
+}
+
+/// Shared tail of every include command: regenerate the unsigned
+/// `Release`, sign it when `SignWith` is configured, and refresh
+/// Release-level `by-hash/` copies. Returns the `dists/` paths written.
+pub(crate) fn finish_distribution(root: &Path, conf: &Conf) -> Result<Vec<String>, IncludeError> {
+    let mut written = vec![regenerate_release(root, conf)?];
+    if !conf.sign_with.is_empty() {
+        written.extend(sign_release(root, conf)?);
+    }
+    written.extend(release_byhash(root, conf)?);
+    Ok(written)
+}
+
+/// `by-hash/<ALGO>/<hash>` copies of every index file directly inside
+/// `dir` (`Packages`, `Packages.gz`, `Sources`, `Sources.gz`, ...).
+/// Rebuilt wholesale so stale hashes cannot linger.
+pub(crate) fn write_index_byhash(dir: &Path) -> Result<(), IncludeError> {
+    let by_hash = dir.join("by-hash");
+    if by_hash.exists() {
+        fs::remove_dir_all(&by_hash)
+            .map_err(|e| IncludeError::Io(format!("rm {}: {e}", by_hash.display())))?;
+    }
+    let mut entries = fs::read_dir(dir)
+        .map_err(|e| IncludeError::Io(format!("read_dir {}: {e}", dir.display())))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| IncludeError::Io(e.to_string()))?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let name = e.file_name();
+        if name == "by-hash" {
+            continue;
+        }
+        let src = e.path();
+        for (algo_dir, tool) in [
+            ("MD5", "md5sum"),
+            ("SHA1", "sha1sum"),
+            ("SHA256", "sha256sum"),
+        ] {
+            let hash = file_sum(tool, &src)?;
+            let dst_dir = by_hash.join(algo_dir);
+            fs::create_dir_all(&dst_dir)
+                .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dst_dir.display())))?;
+            fs::copy(&src, dst_dir.join(&hash))
+                .map_err(|e| IncludeError::Io(format!("copy {}: {e}", src.display())))?;
+        }
+    }
+    Ok(())
 }
 
 /// `dists/<codename>/by-hash/<ALGO>/<hash>` copies of the Release-level
@@ -607,29 +653,7 @@ fn regenerate_packages_index(
 
     // by-hash/ copies: apt fetches indices via
     // dists/<codename>/<component>/binary-<arch>/by-hash/<ALGO>/<hash>.
-    // Rebuild the directory wholesale so stale hashes cannot linger.
-    let by_hash = dir.join("by-hash");
-    if by_hash.exists() {
-        fs::remove_dir_all(&by_hash)
-            .map_err(|e| IncludeError::Io(format!("rm {}: {e}", by_hash.display())))?;
-    }
-    for (name, tool) in [
-        ("Packages", "md5sum"),
-        ("Packages", "sha1sum"),
-        ("Packages", "sha256sum"),
-        ("Packages.gz", "md5sum"),
-        ("Packages.gz", "sha1sum"),
-        ("Packages.gz", "sha256sum"),
-    ] {
-        let src = dir.join(name);
-        let algo = tool.trim_end_matches("sum").to_uppercase();
-        let hash = file_sum(tool, &src)?;
-        let dst_dir = by_hash.join(&algo);
-        fs::create_dir_all(&dst_dir)
-            .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dst_dir.display())))?;
-        fs::copy(&src, dst_dir.join(&hash))
-            .map_err(|e| IncludeError::Io(format!("copy {}: {e}", src.display())))?;
-    }
+    write_index_byhash(&dir)?;
 
     Ok(format!(
         "dists/{}/{}/binary-{arch}/Packages",

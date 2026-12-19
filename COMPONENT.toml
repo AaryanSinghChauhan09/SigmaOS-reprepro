@@ -5,7 +5,7 @@ version = "0.1.0"
 format = "rust"
 id = "reprepro"
 license = "GPL-3.0-or-later"
-description = "reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb pool copy + Packages/Release index regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified)"
+description = "reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc pool copy + Packages/Sources/Release index regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified)"
 
 [component.metadata]
 category = "packaging"
@@ -19,4 +19,4 @@ depends_on = []
 [maturity]
 status = "stable"
 test_evidence = "cargo test: 13 unit + 6 integration tests green (includedeb, Release checksums, -b basedir, by-hash index copies (Packages + Release level), ephemeral-key GPG signing); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean; tests/build-deb.sh PASS (.deb pack)"
-next_milestone = ".dsc/.changes ingestion (includedsc/includechanges); override-file support for includedeb; Contents indices"
+next_milestone = "includechanges (.changes ingestion); override-file support; Contents indices"
