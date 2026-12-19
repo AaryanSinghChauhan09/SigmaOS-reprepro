@@ -19,6 +19,8 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20      copy DEBs into pool/ and regenerate Packages indices\n\
 \x20options:\n\
 \x20      --conf=FILE       reprepro.conf path (default reprepro.conf)\n\
+\x20  -b, --basedir=DIR     repository basedir; conf defaults to\n\
+\x20                        DIR/conf/distributions (reprepro layout)\n\
 \x20  -C, --component=NAME  force the component for includedeb\n\
 \x20  -A, --arch=ARCH       restrict includedeb to one architecture\n\
 \x20  -h, --help            this help\n";
@@ -31,6 +33,8 @@ fn load(path: &PathBuf) -> Result<sigmaos_reprepro::Conf, String> {
 
 fn main() -> ExitCode {
     let mut conf_path = PathBuf::from("reprepro.conf");
+    let mut conf_explicit = false;
+    let mut basedir: Option<PathBuf> = None;
     let mut component: Option<String> = None;
     let mut arch: Option<String> = None;
     let mut args: Vec<String> = Vec::new();
@@ -38,8 +42,14 @@ fn main() -> ExitCode {
     while let Some(a) = it.next() {
         if let Some(v) = a.strip_prefix("--conf=") {
             conf_path = PathBuf::from(v);
+            conf_explicit = true;
         } else if a == "--conf" {
             conf_path = PathBuf::from(it.next().unwrap_or_default());
+            conf_explicit = true;
+        } else if let Some(v) = a.strip_prefix("--basedir=") {
+            basedir = Some(PathBuf::from(v));
+        } else if a == "--basedir" || a == "-b" {
+            basedir = it.next().map(PathBuf::from);
         } else if let Some(v) = a.strip_prefix("--component=") {
             component = Some(v.to_string());
         } else if a == "--component" || a == "-C" {
@@ -50,6 +60,16 @@ fn main() -> ExitCode {
             arch = it.next();
         } else {
             args.push(a);
+        }
+    }
+    if let Some(dir) = basedir {
+        if !conf_explicit {
+            let dists_conf = dir.join("conf").join("distributions");
+            conf_path = if dists_conf.is_file() {
+                dists_conf
+            } else {
+                dir.join("reprepro.conf")
+            };
         }
     }
     if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {

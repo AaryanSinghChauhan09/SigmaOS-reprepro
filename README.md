@@ -24,7 +24,7 @@ reprepro show [--conf=FILE]     # parse summary
 reprepro indices [--conf=FILE]  # every index path the repo should contain
 reprepro release [--conf=FILE]  # Release header fields
 reprepro pool COMPONENT NAME FILE
-reprepro [-C comp] [-A arch] includedeb CODEBIENAME DEB...
+reprepro [-b DIR] [-C comp] [-A arch] includedeb CODEBIENAME DEB...
 ```
 
 `includedeb` copies each `.deb` into `pool/<component>/<prefix>/<name>/`
@@ -35,7 +35,7 @@ for every affected component/arch — `arch:all` debs land in each arch
 index. `Release`/`InRelease`, by-hash copies, `Contents`, and pdiffs
 are not yet regenerated.
 
-Default conf path: `reprepro.conf` in the working directory.
+Default conf path: `reprepro.conf` in the working directory; `-b DIR` selects `DIR/conf/distributions` (or `DIR/reprepro.conf`), matching the reprepro basedir layout used by `SigmaOS-pkgs-deb`.
 
 ## See Also
 

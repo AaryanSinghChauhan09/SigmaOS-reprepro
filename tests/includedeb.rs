@@ -168,3 +168,37 @@ fn includedeb_rejects_wrong_arch_and_multi_component() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn includedeb_basedir_mode_matches_reprepro_layout() {
+    // Arrange: repo root with conf/distributions, invoke via -b like
+    // `reprepro -b REPO includedeb SUITE deb`.
+    let root = temp_root();
+    let conf = write_conf(&root);
+    let deb = build_deb(&root, "sigmaos-baz", "3.0-1", "amd64");
+    let bin = env!("CARGO_BIN_EXE_reprepro");
+
+    // Act
+    let out = Command::new(bin)
+        .args(["-b"])
+        .arg(&root)
+        .args(["includedeb", "trixie-sigmaos"])
+        .arg(&deb)
+        .output()
+        .expect("run includedeb -b");
+
+    // Assert
+    assert!(
+        out.status.success(),
+        "includedeb -b failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(root
+        .join("pool/main/s/sigmaos-baz/sigmaos-baz_3.0-1_amd64.deb")
+        .is_file());
+    let pkgs = fs::read_to_string(root.join("dists/trixie-sigmaos/main/binary-amd64/Packages"))
+        .expect("read Packages");
+    assert!(pkgs.contains("Package: sigmaos-baz"));
+    let _ = conf;
+    let _ = fs::remove_dir_all(&root);
+}
