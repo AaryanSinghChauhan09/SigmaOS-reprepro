@@ -5,8 +5,8 @@
 //!
 //! Scope notes vs. upstream reprepro:
 //! - Component selection matches `includedeb`: `-C` wins, else a
-//!   single-component conf; override-file section guessing is not
-//!   implemented.
+//!   single-component conf, else `conf/override` `Package:`/`Source:`
+//!   → `Component:` stanzas (looked up by source name).
 //! - Pool layout reuses the flat `pool/<component>/<prefix>/<source>/`
 //!   directory (same simplification as `includedeb`); the `Directory:`
 //!   field in each `Sources` stanza points there.
@@ -147,20 +147,13 @@ pub fn include_dscs(
         ));
     }
     let root = crate::includedeb::repo_root(conf_path);
+    let overrides = crate::includedeb::load_component_overrides(conf_path);
     let mut touched: Vec<String> = Vec::new(); // components
 
     for dsc in dscs {
         let ctl = dsc_control(dsc)?;
-        let component = match &opts.component {
-            Some(c) => c.clone(),
-            None if conf.components.len() == 1 => conf.components[0].clone(),
-            None => {
-                return Err(IncludeError::NoComponent(format!(
-                    "{} ({})",
-                    ctl.source, ctl.version
-                )))
-            }
-        };
+        let component =
+            crate::includedeb::resolve_component(opts, conf, &overrides, &ctl.source, &ctl.source)?;
         if !conf.components.iter().any(|c| c == &component) {
             return Err(IncludeError::Control(format!(
                 "component {component:?} not in conf Components"
@@ -336,21 +329,14 @@ pub fn include_changes(
         ));
     }
     let root = crate::includedeb::repo_root(conf_path);
+    let overrides = crate::includedeb::load_component_overrides(conf_path);
     let mut touched: Vec<String> = Vec::new();
 
     for ch in changes {
         // .changes shares the .dsc deb822 shape (Source/Version/Files:).
         let ctl = dsc_control(ch)?;
-        let component = match &opts.component {
-            Some(c) => c.clone(),
-            None if conf.components.len() == 1 => conf.components[0].clone(),
-            None => {
-                return Err(IncludeError::NoComponent(format!(
-                    "{} ({})",
-                    ctl.source, ctl.version
-                )))
-            }
-        };
+        let component =
+            crate::includedeb::resolve_component(opts, conf, &overrides, &ctl.source, &ctl.source)?;
         if !conf.components.iter().any(|c| c == &component) {
             return Err(IncludeError::Control(format!(
                 "component {component:?} not in conf Components"

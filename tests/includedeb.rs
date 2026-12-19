@@ -274,3 +274,59 @@ fn includedeb_basedir_mode_matches_reprepro_layout() {
     let _ = conf;
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn includedeb_uses_override_file_for_component() {
+    // Arrange: multi-component conf + conf/override mapping the package
+    // to contrib — no -C needed.
+    let root = temp_root();
+    let conf_dir = root.join("conf");
+    fs::create_dir_all(&conf_dir).expect("conf dir");
+    let conf = conf_dir.join("distributions");
+    fs::write(
+        &conf,
+        "Codename: trixie-sigmaos\nComponents: main contrib\nArchitectures: amd64\n",
+    )
+    .expect("write conf");
+    fs::write(
+        conf_dir.join("override"),
+        "Package: sigmaos-ovr\nComponent: contrib\n\n",
+    )
+    .expect("write override");
+    let deb = build_deb(&root, "sigmaos-ovr", "1.0-1", "amd64");
+    let unmapped = build_deb(&root, "sigmaos-noovr", "1.0-1", "amd64");
+    let bin = env!("CARGO_BIN_EXE_reprepro");
+
+    // Act: override-mapped deb succeeds without -C.
+    let out = Command::new(bin)
+        .arg(format!("--conf={}", conf.display()))
+        .args(["includedeb", "trixie-sigmaos"])
+        .arg(&deb)
+        .output()
+        .expect("run includedeb");
+
+    // Assert
+    assert!(
+        out.status.success(),
+        "override include failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(root
+        .join("pool/contrib/s/sigmaos-ovr/sigmaos-ovr_1.0-1_amd64.deb")
+        .is_file());
+    assert!(root
+        .join("dists/trixie-sigmaos/contrib/binary-amd64/Packages")
+        .is_file());
+
+    // Unmapped package still fails with the -C hint.
+    let out2 = Command::new(bin)
+        .arg(format!("--conf={}", conf.display()))
+        .args(["includedeb", "trixie-sigmaos"])
+        .arg(&unmapped)
+        .output()
+        .expect("run includedeb unmapped");
+    assert!(!out2.status.success());
+    assert!(String::from_utf8_lossy(&out2.stderr).contains("use -C"));
+
+    let _ = fs::remove_dir_all(&root);
+}
