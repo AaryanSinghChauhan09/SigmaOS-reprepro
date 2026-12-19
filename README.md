@@ -45,6 +45,16 @@ keyring accepts the signed repo.
 
 Default conf path: `reprepro.conf` in the working directory; `-b DIR` selects `DIR/conf/distributions` (or `DIR/reprepro.conf`), matching the reprepro basedir layout used by `SigmaOS-pkgs-deb`.
 
+## Packaging
+
+`scripts/build-deb.sh` builds the binary with cargo and packs it as
+`sigmaos-reprepro_<ver>_<arch>.deb` via `dpkg-deb` for the SigmaOS Debian
+overlay (`SigmaOS-pkgs-deb`, suite `trixie-sigmaos`). The binary
+installs as `/usr/bin/sigmaos-reprepro` — deliberately **not**
+`/usr/bin/reprepro` — so it cannot collide with the reprepro package.
+`tests/build-deb.sh` verifies the package. Flags: `--debug`,
+`--output=DIR`, `--version=VER` (default `0.1.0-1` from `Cargo.toml`).
+
 ## See Also
 
 - SigmaOS-apt-ftparchive — Packages/Release index generation

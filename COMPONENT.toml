@@ -18,5 +18,5 @@ depends_on = []
 
 [maturity]
 status = "stable"
-test_evidence = "cargo test: 13 unit + 6 integration tests green (includedeb, Release checksums, -b basedir, ephemeral-key GPG signing); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean"
+test_evidence = "cargo test: 13 unit + 6 integration tests green (includedeb, Release checksums, -b basedir, ephemeral-key GPG signing); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean; tests/build-deb.sh PASS (.deb pack)"
 next_milestone = "by-hash index copies; .dsc/.changes ingestion (includedsc/includechanges); override-file support for includedeb; Contents indices"
