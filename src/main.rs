@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use sigmaos_reprepro::includedeb::{include_debs, release_byhash, sign_release, IncludeOpts};
-use sigmaos_reprepro::includedsc::include_dscs;
+use sigmaos_reprepro::includedsc::{include_changes, include_dscs};
 use sigmaos_reprepro::{index_paths, parse_conf, pool_path, render_release_header};
 
 const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
@@ -20,6 +20,8 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20      copy DEBs into pool/ and regenerate Packages indices\n\
 \x20  includedsc [opts] CODEBIENAME DSC...\n\
 \x20      copy .dsc + referenced files into pool/ and regenerate Sources indices\n\
+\x20  includechanges [opts] CODEBIENAME CHANGES...\n\
+\x20      copy .changes + referenced files into pool/ and regenerate indices\n\
 \x20  sign CODEBIENAME       (re)sign dists/<codename>/Release\n\
 \x20options:\n\
 \x20      --conf=FILE       reprepro.conf path (default reprepro.conf)\n\
@@ -159,6 +161,52 @@ fn main() -> ExitCode {
             arch: None,
         };
         return match include_dscs(&conf_path, &conf, &dscs, &opts) {
+            Ok(paths) => {
+                for p in paths {
+                    println!("{p}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+
+    if args[0] == "includechanges" {
+        let rest = &args[1..];
+        if rest.len() < 2 {
+            eprintln!("reprepro: includechanges requires CODEBIENAME CHANGES...");
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+        let codename = &rest[0];
+        let changes: Vec<PathBuf> = rest[1..].iter().map(PathBuf::from).collect();
+        let conf = match load(&conf_path) {
+            Ok(mut c) => {
+                if c.codename != *codename && !c.codename.is_empty() {
+                    eprintln!(
+                        "reprepro: conf Codename {:?} does not match {codename:?}",
+                        c.codename
+                    );
+                    return ExitCode::from(1);
+                }
+                if c.codename.is_empty() {
+                    c.codename = codename.clone();
+                }
+                c
+            }
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let opts = IncludeOpts {
+            component,
+            arch: None,
+        };
+        return match include_changes(&conf_path, &conf, &changes, &opts) {
             Ok(paths) => {
                 for p in paths {
                     println!("{p}");

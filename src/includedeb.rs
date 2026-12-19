@@ -576,7 +576,7 @@ fn regenerate_release(root: &Path, conf: &Conf) -> Result<String, IncludeError> 
 
 /// Regenerate `dists/<codename>/<component>/binary-<arch>/Packages[.gz]`
 /// from every `.deb` under `pool/<component>/` matching `arch` or `all`.
-fn regenerate_packages_index(
+pub(crate) fn regenerate_packages_index(
     root: &Path,
     conf: &Conf,
     component: &str,

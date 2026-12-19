@@ -24,14 +24,14 @@ use crate::includedeb::{
 use crate::{pool_path, Conf};
 
 /// Parsed first stanza of a `.dsc` file.
-struct DscControl {
+pub(crate) struct DscControl {
     /// Raw stanza text (trimmed) — becomes the Sources stanza body.
-    stanza: String,
+    pub(crate) stanza: String,
     /// `Source:` field (falls back to `Package:`).
-    source: String,
-    version: String,
+    pub(crate) source: String,
+    pub(crate) version: String,
     /// `(md5, size, filename)` entries from `Files:`.
-    files: Vec<(String, u64, String)>,
+    pub(crate) files: Vec<(String, u64, String)>,
 }
 
 /// Split the first deb822 stanza of `text` into (header lines).
@@ -85,7 +85,7 @@ fn parse_file_list(stanza: &str, field_name: &str) -> Vec<(String, u64, String)>
 }
 
 /// Read and parse a `.dsc` file.
-fn dsc_control(path: &Path) -> Result<DscControl, IncludeError> {
+pub(crate) fn dsc_control(path: &Path) -> Result<DscControl, IncludeError> {
     let text = fs::read_to_string(path)
         .map_err(|e| IncludeError::Io(format!("read {}: {e}", path.display())))?;
     let stanza = first_stanza(&text);
@@ -115,7 +115,7 @@ fn dsc_control(path: &Path) -> Result<DscControl, IncludeError> {
 }
 
 /// md5 digest of a file via coreutils `md5sum`.
-fn md5_file(path: &Path) -> Result<String, IncludeError> {
+pub(crate) fn md5_file(path: &Path) -> Result<String, IncludeError> {
     let out = std::process::Command::new("md5sum")
         .arg(path)
         .output()
@@ -213,7 +213,7 @@ pub fn include_dscs(
 }
 
 /// Copy `src` to `pool/<component>/<prefix>/<source>/<name>`.
-fn copy_into_pool(
+pub(crate) fn copy_into_pool(
     root: &Path,
     component: &str,
     source: &str,
@@ -318,4 +318,92 @@ fn collect_dscs(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), IncludeError> 
         }
     }
     Ok(())
+}
+
+/// `includechanges CODEBIENAME CHANGES...`: copy each `.changes` file
+/// and every payload its `Files:` stanza references into `pool/`, then
+/// regenerate the affected `Packages`/`Sources` indices and the
+/// `Release` tail. Returns the `dists/` paths written.
+pub fn include_changes(
+    conf_path: &Path,
+    conf: &Conf,
+    changes: &[PathBuf],
+    opts: &IncludeOpts,
+) -> Result<Vec<String>, IncludeError> {
+    if conf.codename.is_empty() {
+        return Err(IncludeError::Control(
+            "conf has no Codename; cannot place packages".to_string(),
+        ));
+    }
+    let root = crate::includedeb::repo_root(conf_path);
+    let mut touched: Vec<String> = Vec::new();
+
+    for ch in changes {
+        // .changes shares the .dsc deb822 shape (Source/Version/Files:).
+        let ctl = dsc_control(ch)?;
+        let component = match &opts.component {
+            Some(c) => c.clone(),
+            None if conf.components.len() == 1 => conf.components[0].clone(),
+            None => {
+                return Err(IncludeError::NoComponent(format!(
+                    "{} ({})",
+                    ctl.source, ctl.version
+                )))
+            }
+        };
+        if !conf.components.iter().any(|c| c == &component) {
+            return Err(IncludeError::Control(format!(
+                "component {component:?} not in conf Components"
+            )));
+        }
+
+        let ch_dir = ch.parent().unwrap_or_else(|| Path::new("."));
+        let ch_name = ch
+            .file_name()
+            .ok_or_else(|| IncludeError::Deb(format!("{}: no filename", ch.display())))?
+            .to_string_lossy()
+            .to_string();
+        copy_into_pool(&root, &component, &ctl.source, ch, &ch_name)?;
+
+        for (sum, _size, name) in &ctl.files {
+            let rel = name.strip_prefix("./").unwrap_or(name);
+            let src = ch_dir.join(rel);
+            if !src.is_file() {
+                return Err(IncludeError::Deb(format!(
+                    "{}: listed file {} not found",
+                    ch.display(),
+                    src.display()
+                )));
+            }
+            if sum.len() == 32 && md5_file(&src)? != *sum {
+                return Err(IncludeError::Deb(format!(
+                    "{}: md5 mismatch for {}",
+                    ch.display(),
+                    rel
+                )));
+            }
+            copy_into_pool(&root, &component, &ctl.source, &src, rel)?;
+        }
+
+        if !touched.contains(&component) {
+            touched.push(component);
+        }
+    }
+
+    let mut written = Vec::new();
+    for component in &touched {
+        // Indices are rebuilt wholesale from the whole pool, so
+        // regenerate every served arch + the source index.
+        for arch in &conf.architectures {
+            if arch == "all" {
+                continue;
+            }
+            written.push(crate::includedeb::regenerate_packages_index(
+                &root, conf, component, arch,
+            )?);
+        }
+        written.push(regenerate_sources_index(&root, conf, component)?);
+    }
+    written.extend(finish_distribution(&root, conf)?);
+    Ok(written)
 }
