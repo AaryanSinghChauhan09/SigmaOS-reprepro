@@ -104,6 +104,38 @@ fn includedeb_places_deb_and_writes_packages_index() {
         .join("dists/trixie-sigmaos/main/binary-amd64/Packages.gz")
         .is_file());
 
+    // by-hash/ copies exist for Packages and Packages.gz under each algo.
+    let by_hash = root.join("dists/trixie-sigmaos/main/binary-amd64/by-hash");
+    for algo in ["MD5", "SHA1", "SHA256"] {
+        let dir = by_hash.join(algo);
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("read {dir:?}: {e}"))
+            .collect();
+        assert_eq!(
+            entries.len(),
+            2,
+            "{algo} should hold Packages + Packages.gz"
+        );
+    }
+    // by-hash copy content matches the index it names: the SHA256 dir
+    // holds one entry per index file, named by content hash.
+    let sha_dir = by_hash.join("SHA256");
+    let plain_path = root.join("dists/trixie-sigmaos/main/binary-amd64/Packages");
+    let hash = String::from_utf8(
+        std::process::Command::new("sha256sum")
+            .arg(&plain_path)
+            .output()
+            .expect("sha256sum")
+            .stdout,
+    )
+    .expect("utf8")
+    .split_whitespace()
+    .next()
+    .unwrap()
+    .to_string();
+    let copied = fs::read(sha_dir.join(&hash)).expect("read by-hash Packages copy");
+    assert_eq!(copied, fs::read(&plain_path).expect("read Packages"));
+
     // Release file with checksum sections over the generated indices.
     let release =
         fs::read_to_string(root.join("dists/trixie-sigmaos/Release")).expect("read Release");
