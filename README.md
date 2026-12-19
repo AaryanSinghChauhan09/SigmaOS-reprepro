@@ -25,6 +25,7 @@ reprepro indices [--conf=FILE]  # every index path the repo should contain
 reprepro release [--conf=FILE]  # Release header fields
 reprepro pool COMPONENT NAME FILE
 reprepro [-b DIR] [-C comp] [-A arch] includedeb CODEBIENAME DEB...
+reprepro sign CODEBIENAME
 ```
 
 `includedeb` copies each `.deb` into `pool/<component>/<prefix>/<name>/`
@@ -35,8 +36,12 @@ for every affected component/arch — `arch:all` debs land in each arch
 index — and regenerates `dists/<codename>/Release` with `MD5Sum`/`SHA1`/
 `SHA256` sections over all index files. The result is apt-consumable
 (verified with `apt-get update`/`install` against a `file://` repo).
-`InRelease`/`Release.gpg` signing, by-hash copies, `Contents`, and
-pdiffs are not yet generated.
+When the conf sets `SignWith:`, `includedeb` also produces `InRelease`
+(clearsign) and `Release.gpg` (detached) via `gpg --batch`; extra keys
+get `.<key>`-suffixed variants. `reprepro sign CODEBIENAME` re-signs an
+existing `Release`. by-hash copies, `Contents`, and pdiffs are not yet
+generated. Verified: `apt-get update`/`install` against a `signed-by`
+keyring accepts the signed repo.
 
 Default conf path: `reprepro.conf` in the working directory; `-b DIR` selects `DIR/conf/distributions` (or `DIR/reprepro.conf`), matching the reprepro basedir layout used by `SigmaOS-pkgs-deb`.
 

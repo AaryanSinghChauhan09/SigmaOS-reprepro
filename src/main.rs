@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sigmaos_reprepro::includedeb::{include_debs, IncludeOpts};
+use sigmaos_reprepro::includedeb::{include_debs, sign_release, IncludeOpts};
 use sigmaos_reprepro::{index_paths, parse_conf, pool_path, render_release_header};
 
 const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
@@ -17,6 +17,7 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20  pool COMPONENT NAME FILE   print the pool/ path for a package file\n\
 \x20  includedeb [opts] CODEBIENAME DEB...\n\
 \x20      copy DEBs into pool/ and regenerate Packages indices\n\
+\x20  sign CODEBIENAME       (re)sign dists/<codename>/Release\n\
 \x20options:\n\
 \x20      --conf=FILE       reprepro.conf path (default reprepro.conf)\n\
 \x20  -b, --basedir=DIR     repository basedir; conf defaults to\n\
@@ -109,6 +110,48 @@ fn main() -> ExitCode {
         };
         let opts = IncludeOpts { component, arch };
         return match include_debs(&conf_path, &conf, &debs, &opts) {
+            Ok(paths) => {
+                for p in paths {
+                    println!("{p}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+
+    if args[0] == "sign" {
+        let rest = &args[1..];
+        if rest.len() != 1 {
+            eprintln!("reprepro: sign requires CODEBIENAME");
+            eprint!("{USAGE}");
+            return ExitCode::from(2);
+        }
+        let conf = match load(&conf_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if conf.sign_with.is_empty() {
+            eprintln!("reprepro: conf has no SignWith keys");
+            return ExitCode::from(1);
+        }
+        let root = conf_path
+            .parent()
+            .map(|p| {
+                if p.file_name().is_some_and(|n| n == "conf") {
+                    p.parent().unwrap_or(p).to_path_buf()
+                } else {
+                    p.to_path_buf()
+                }
+            })
+            .unwrap_or_else(|| PathBuf::from("."));
+        return match sign_release(&root, &conf) {
             Ok(paths) => {
                 for p in paths {
                     println!("{p}");
