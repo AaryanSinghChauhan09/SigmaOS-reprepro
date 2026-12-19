@@ -4,8 +4,9 @@
 //!
 //! Scope notes vs. upstream reprepro:
 //! - Component selection: `-C/--component` wins; with a single configured
-//!   component it is used automatically; otherwise the command fails and
-//!   asks for `-C` (override-file section guessing is not implemented).
+//!   component it is used automatically; otherwise `conf/override`
+//!   `Package:`/`Source:` → `Component:` stanzas are consulted before
+//!   failing with a `-C` hint.
 //! - Index regeneration covers `Packages`/`Packages.gz` plus an unsigned
 //!   `dists/<codename>/Release` with `MD5Sum`/`SHA1`/`SHA256` sections
 //!   (verified consumable by `apt-get update`/`install` on `trusted=yes`
@@ -239,6 +240,80 @@ struct IndexEntry {
     sha256: String,
 }
 
+/// `conf/override` deb822 stanzas mapping `Package:`/`Source:` names to
+/// a `Component:` — reprepro's mechanism for assigning packages to
+/// components without `-C`. Returns lowercase name -> component.
+pub(crate) fn load_component_overrides(conf_path: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let override_file = conf_path
+        .parent()
+        .map(|p| p.join("override"))
+        .unwrap_or_else(|| PathBuf::from("override"));
+    let Ok(text) = fs::read_to_string(&override_file) else {
+        return map;
+    };
+    let mut package = String::new();
+    let mut source = String::new();
+    let mut component = String::new();
+    let flush = |package: &mut String,
+                 source: &mut String,
+                 component: &mut String,
+                 map: &mut BTreeMap<String, String>| {
+        if !component.is_empty() {
+            for name in [package.as_str(), source.as_str()] {
+                if !name.is_empty() {
+                    map.insert(name.to_lowercase(), component.clone());
+                }
+            }
+        }
+        package.clear();
+        source.clear();
+        component.clear();
+    };
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            flush(&mut package, &mut source, &mut component, &mut map);
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let v = v.trim().to_string();
+            match k.trim() {
+                "Package" => package = v,
+                "Source" => source = v,
+                "Component" => component = v,
+                _ => {}
+            }
+        }
+    }
+    flush(&mut package, &mut source, &mut component, &mut map);
+    map
+}
+
+/// Resolve the target component for a package: `-C` wins, then a
+/// single-component conf, then the `conf/override` file.
+pub(crate) fn resolve_component(
+    opts: &IncludeOpts,
+    conf: &Conf,
+    overrides: &BTreeMap<String, String>,
+    package: &str,
+    source_name: &str,
+) -> Result<String, IncludeError> {
+    if let Some(c) = &opts.component {
+        return Ok(c.clone());
+    }
+    if conf.components.len() == 1 {
+        return Ok(conf.components[0].clone());
+    }
+    for name in [package, source_name] {
+        if let Some(c) = overrides.get(&name.to_lowercase()) {
+            return Ok(c.clone());
+        }
+    }
+    Err(IncludeError::NoComponent(format!(
+        "{package} ({source_name})"
+    )))
+}
+
 /// Copy `debs` into the pool and regenerate affected `Packages` indices.
 ///
 /// `conf_path` locates `reprepro.conf`/`distributions`; the repo root is
@@ -255,20 +330,12 @@ pub fn include_debs(
         ));
     }
     let root = repo_root(conf_path);
+    let overrides = load_component_overrides(conf_path);
     let mut touched: Vec<(String, String)> = Vec::new(); // (component, arch)
 
     for deb in debs {
         let ctl = deb_control(deb)?;
-        let component = match &opts.component {
-            Some(c) => c.clone(),
-            None if conf.components.len() == 1 => conf.components[0].clone(),
-            None => {
-                return Err(IncludeError::NoComponent(format!(
-                    "{} ({})",
-                    ctl.package, ctl.section
-                )))
-            }
-        };
+        let component = resolve_component(opts, conf, &overrides, &ctl.package, &ctl.source_name)?;
         if !conf.components.iter().any(|c| c == &component) {
             return Err(IncludeError::Control(format!(
                 "component {component:?} not in conf Components"
