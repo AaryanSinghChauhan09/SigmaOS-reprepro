@@ -136,5 +136,38 @@ fn includedeb_signs_release_when_signwith_set() {
         .expect("run sign");
     assert!(sign.status.success(), "sign failed");
 
+    // by-hash covers the signed artifacts too (Release, InRelease,
+    // Release.gpg) under dists/<codename>/by-hash/<ALGO>/<hash>.
+    let bh = dists.join("by-hash").join("SHA256");
+    let mut names: Vec<_> = fs::read_dir(&bh)
+        .expect("read by-hash dir")
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names.len(),
+        3,
+        "expected Release+InRelease+Release.gpg copies"
+    );
+    // Each copy is byte-identical to its source file.
+    for src in [&release, &inrelease, &release_gpg] {
+        let h = String::from_utf8(
+            Command::new("sha256sum")
+                .arg(src)
+                .output()
+                .expect("sha256sum")
+                .stdout,
+        )
+        .expect("utf8")
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+        assert_eq!(
+            fs::read(bh.join(&h)).expect("read by-hash copy"),
+            fs::read(src).expect("read source")
+        );
+    }
+
     let _ = fs::remove_dir_all(&root);
 }

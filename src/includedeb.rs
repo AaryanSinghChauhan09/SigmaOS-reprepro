@@ -326,6 +326,57 @@ pub fn include_debs(
     if !conf.sign_with.is_empty() {
         written.extend(sign_release(&root, conf)?);
     }
+    written.extend(release_byhash(&root, conf)?);
+    Ok(written)
+}
+
+/// `dists/<codename>/by-hash/<ALGO>/<hash>` copies of the Release-level
+/// files (`Release`, `InRelease`, `Release.gpg`, and per-key `.*`
+/// variants). Rebuilt wholesale; must run after signing so the signed
+/// artifacts are covered. Returns the `by-hash/` paths written.
+pub fn release_byhash(root: &Path, conf: &Conf) -> Result<Vec<String>, IncludeError> {
+    let dir = root.join("dists").join(&conf.codename);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let by_hash = dir.join("by-hash");
+    if by_hash.exists() {
+        fs::remove_dir_all(&by_hash)
+            .map_err(|e| IncludeError::Io(format!("rm {}: {e}", by_hash.display())))?;
+    }
+    let mut entries = fs::read_dir(&dir)
+        .map_err(|e| IncludeError::Io(format!("read_dir {}: {e}", dir.display())))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| IncludeError::Io(e.to_string()))?;
+    entries.sort_by_key(|e| e.file_name());
+    let mut written = Vec::new();
+    for e in entries {
+        if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        if !(name == "Release"
+            || name == "InRelease"
+            || name.starts_with("Release.")
+            || name.starts_with("InRelease."))
+        {
+            continue;
+        }
+        let p = e.path();
+        for (algo_dir, tool) in [
+            ("MD5", "md5sum"),
+            ("SHA1", "sha1sum"),
+            ("SHA256", "sha256sum"),
+        ] {
+            let hash = file_sum(tool, &p)?;
+            let dst_dir = by_hash.join(algo_dir);
+            fs::create_dir_all(&dst_dir)
+                .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", dst_dir.display())))?;
+            fs::copy(&p, dst_dir.join(&hash))
+                .map_err(|e| IncludeError::Io(format!("copy {}: {e}", p.display())))?;
+        }
+        written.push(format!("dists/{}/by-hash/*/{}", conf.codename, name));
+    }
     Ok(written)
 }
 

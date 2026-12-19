@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sigmaos_reprepro::includedeb::{include_debs, sign_release, IncludeOpts};
+use sigmaos_reprepro::includedeb::{include_debs, release_byhash, sign_release, IncludeOpts};
 use sigmaos_reprepro::{index_paths, parse_conf, pool_path, render_release_header};
 
 const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
@@ -151,7 +151,10 @@ fn main() -> ExitCode {
                 }
             })
             .unwrap_or_else(|| PathBuf::from("."));
-        return match sign_release(&root, &conf) {
+        return match sign_release(&root, &conf).and_then(|mut v| {
+            v.extend(release_byhash(&root, &conf)?);
+            Ok(v)
+        }) {
             Ok(paths) => {
                 for p in paths {
                     println!("{p}");
