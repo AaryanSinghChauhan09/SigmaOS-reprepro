@@ -147,6 +147,35 @@ fn includedeb_places_deb_and_writes_packages_index() {
     // The Release file must not checksum itself.
     assert!(!release.contains(" Release\n"));
 
+    // Release-level by-hash copies exist under dists/<codename>/by-hash.
+    let rel_by_hash = root.join("dists/trixie-sigmaos/by-hash");
+    for algo in ["MD5", "SHA1", "SHA256"] {
+        let dir = rel_by_hash.join(algo);
+        assert!(dir.is_dir(), "missing {algo} by-hash dir");
+        assert!(fs::read_dir(&dir)
+            .expect("read by-hash dir")
+            .next()
+            .is_some());
+    }
+    // A by-hash copy of Release is byte-identical to Release.
+    let rel_sha = rel_by_hash.join("SHA256");
+    let rel_hash = String::from_utf8(
+        std::process::Command::new("sha256sum")
+            .arg(root.join("dists/trixie-sigmaos/Release"))
+            .output()
+            .expect("sha256sum")
+            .stdout,
+    )
+    .expect("utf8")
+    .split_whitespace()
+    .next()
+    .unwrap()
+    .to_string();
+    assert_eq!(
+        fs::read(rel_sha.join(&rel_hash)).expect("read Release by-hash copy"),
+        fs::read(root.join("dists/trixie-sigmaos/Release")).expect("read Release")
+    );
+
     // arm64 index contains only the arch:all deb
     let pkgs_arm = fs::read_to_string(root.join("dists/trixie-sigmaos/main/binary-arm64/Packages"))
         .expect("read arm64 Packages");
