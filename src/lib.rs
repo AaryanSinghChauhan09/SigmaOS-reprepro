@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 pub mod includedeb;
 pub mod includedsc;
+pub mod update;
 
 /// Errors raised while parsing `reprepro.conf`.
 #[derive(Debug, Clone, PartialEq, Eq)]

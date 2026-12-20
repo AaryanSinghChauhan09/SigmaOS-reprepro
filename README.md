@@ -28,6 +28,7 @@ reprepro [-b DIR] [-C comp] [-A arch] includedeb CODEBIENAME DEB...
 reprepro [-b DIR] [-C comp] includedsc CODEBIENAME DSC...
 reprepro [-b DIR] [-C comp] includechanges CODEBIENAME CHANGES...
 reprepro sign CODEBIENAME
+reprepro update [CODEBIENAME]
 ```
 
 `includedeb` copies each `.deb` into `pool/<component>/<prefix>/<name>/`
@@ -45,8 +46,13 @@ get `.<key>`-suffixed variants. `reprepro sign CODEBIENAME` re-signs an
 existing `Release`. `by-hash/` copies are generated for `Packages`/`Packages.gz`/`Sources`/`Sources.gz` indices and for `Release`/`InRelease`/`Release.gpg`; `includedsc` ingests `.dsc` files (+ md5-verified payloads) into `pool/` and regenerates `Sources` indices. `includechanges` ingests `.changes` upload sets (deb+dsc+tarballs, md5-verified) into `pool/` and regenerates `Packages`+`Sources`; `Contents-<arch>` indices are generated when the conf sets `Contents: Contents`. When
 `Pdiffs:` is enabled (the default), each index regeneration also writes
 `<name>.diff.gz` — a gzipped unified diff of the previous index — and
-removes it when the index is unchanged. `update`/`pull` (remote
-fetching) are not yet generated. `conf/override` deb822 stanzas (`Package:`/`Source:` →
+removes it when the index is unchanged. `update [CODEBIENAME]` fetches
+`[Update]` stanza sources (`http`/`https`/`ftp` via curl, `file://`/local
+paths): it downloads the remote `Release` (honoring `Codename:`/`Components:`/
+`Architectures:`), pulls every `Filename:` pool payload and `Sources`
+`.dsc`+`Files:` payload into `pool/`, then regenerates `Packages`/`Sources`
+indices, `Release`, by-hash copies, and pdiffs locally. `pull` (local
+reprepro-to-reprepro copy) is not yet implemented. `conf/override` deb822 stanzas (`Package:`/`Source:` →
 `Component:`) drive component selection when `-C` is absent and the conf
 lists multiple components. Verified: `apt-get update`/`install` against a `signed-by`
 keyring accepts the signed repo.
