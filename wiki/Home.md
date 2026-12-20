@@ -94,12 +94,3 @@ bash tests/build-deb.sh
 - [SigmaOS-apt-ftparchive](https://github.com/AaryanSinghChauhan09/SigmaOS-apt-ftparchive) — Packages/Release index generation
 - [SigmaOS-dpkg](https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg) — `.deb` ar parsing
 
-## Debian-track readiness
-
-Ships as a `sigmaos-*` `.deb` in the `trixie-sigmaos` apt overlay
-(`scripts/build-deb.sh`, `deb-lintian` CI gate). Open release gates —
-signed publish via `SigmaOS-pkgs-deb`, HTTPS hosting via
-`SIGMAOS_DEB_REPO_URL`, installed-system `apt install` +
-piuparts/autopkgtest verification — are tracked in `STATUS.md`
-"Debian-track readiness". Fleet release checklist: SigmaOS-meta
-`STATUS.md` "Debian-edition readiness".
