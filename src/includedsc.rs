@@ -227,7 +227,7 @@ pub(crate) fn copy_into_pool(
 
 /// Regenerate `dists/<codename>/<component>/source/Sources[.gz]` from
 /// every `.dsc` under `pool/<component>/`.
-fn regenerate_sources_index(
+pub(crate) fn regenerate_sources_index(
     root: &Path,
     conf: &Conf,
     component: &str,

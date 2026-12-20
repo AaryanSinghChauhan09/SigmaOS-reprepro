@@ -9,6 +9,7 @@ use std::process::ExitCode;
 
 use sigmaos_reprepro::includedeb::{include_debs, release_byhash, sign_release, IncludeOpts};
 use sigmaos_reprepro::includedsc::{include_changes, include_dscs};
+use sigmaos_reprepro::update;
 use sigmaos_reprepro::{index_paths, parse_conf, pool_path, render_release_header};
 
 const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
@@ -23,6 +24,8 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20  includechanges [opts] CODEBIENAME CHANGES...\n\
 \x20      copy .changes + referenced files into pool/ and regenerate indices\n\
 \x20  sign CODEBIENAME       (re)sign dists/<codename>/Release\n\
+\x20  update [CODEBIENAME]   fetch [Update] stanza sources into pool/\n\
+\x20                        and regenerate indices\n\
 \x20options:\n\
 \x20      --conf=FILE       reprepro.conf path (default reprepro.conf)\n\
 \x20  -b, --basedir=DIR     repository basedir; conf defaults to\n\
@@ -81,6 +84,33 @@ fn main() -> ExitCode {
     if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
         eprint!("{USAGE}");
         return ExitCode::from(if args.is_empty() { 2 } else { 0 });
+    }
+
+    if args[0] == "update" {
+        let filter = args.get(1).map(String::as_str);
+        let conf = match load(&conf_path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        if conf.update_stanzas.is_empty() {
+            eprintln!("reprepro: conf has no Update: stanzas");
+            return ExitCode::from(1);
+        }
+        return match update::run_update(&conf_path, &conf, filter) {
+            Ok(paths) => {
+                for p in paths {
+                    println!("{p}");
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("reprepro: {e}");
+                ExitCode::from(1)
+            }
+        };
     }
 
     if args[0] == "includedeb" {

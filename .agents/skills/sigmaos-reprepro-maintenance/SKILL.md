@@ -14,8 +14,8 @@ Use this skill whenever modifying `SigmaOS-reprepro` code, manifests, tests, or 
 - **Rust Safety Guard (`#![forbid(unsafe_code)]`):** Yes
 - **Provides:** `reprepro`, `sigmaos-reprepro`
 - **Depends On:** None declared
-- **Test Evidence:** cargo test: 13 unit + 13 integration tests green; clippy -D warnings clean; fmt clean
-- **Next Milestone:** update/pull (remote fetching); Contents-source indices
+- **Test Evidence:** cargo test: 13 unit + 16 integration tests green; clippy -D warnings clean; fmt clean
+- **Next Milestone:** pull (local repo copy); VerifyRelease GPG checking on update; by-hash index negotiation
 
 ## 2. Source of Truth
 
