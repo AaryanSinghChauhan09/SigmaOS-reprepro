@@ -8,7 +8,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-reprepro
 - **Description:** reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + conf/override component resolution + Packages/Sources/Contents/Release index + pdiff regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified)
-- **Implementation:** Rust crate — 5 source file(s), ~2781 LOC
+- **Implementation:** Rust — 11 source file(s), ~4028 LOC + 3 shell script(s), ~142 LOC
 - **Language:** rust · **Maturity:** stable
 - **Tests:** `tests/` present · **CI workflows:** 1
 - **Last commit:** docs(wiki): drop redundant readiness block (page already covers gaps) (2026-12-20)
