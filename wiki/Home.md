@@ -87,6 +87,13 @@ bash tests/build-deb.sh
   reference tool's diagnostics.
 - Keep `COMPONENT.toml` `next_milestone` and `STATUS.md` truthful.
 
+## Maintenance & R&D (Debian-like stability)
+
+- Track Debian `reprepro` stable releases and backport safe archive management semantics compatible with SigmaOS identity.
+- Maintain a compatibility matrix: every index/Release/pdiff operation vs. Debian reference, with checksum/GPG-signature fidelity notes.
+- Regression watch: run reprepro parity tests on every Debian point release in CI; record results in `wiki/Regression-matrix.md`.
+- Research: reproducible repository metadata (deterministic Packages/Sources stanza ordering, `SOURCE_DATE_EPOCH`) for bit-identical apt suites.
+
 ## See Also
 
 - [reprepro Component Wiki](reprepro_Wiki.md)

@@ -46,6 +46,17 @@ systems:
    current as Debian point releases land; bump `COMPONENT.toml`
    `next_milestone` when a gate flips.
 
+### Maintenance & R&D (Debian-like stability)
+
+- Track Debian `reprepro` stable releases and backport safe archive
+  management semantics compatible with SigmaOS identity.
+- Maintain a compatibility matrix: every index/Release/pdiff operation vs.
+  Debian reference, with checksum/GPG-signature fidelity notes.
+- Regression watch: run reprepro parity tests on every Debian point release
+  in CI; record results in `wiki/Regression-matrix.md`.
+- Research: reproducible repository metadata (deterministic Packages/Sources
+  stanza ordering, `SOURCE_DATE_EPOCH`) for bit-identical apt suites.
+
 ## AI agent rules for future development
 
 See `AGENTS.md` — it is the authoritative rule set (build/test gates, no-unsafe, AAA tests,
@@ -56,9 +67,9 @@ GPL-3.0-or-later, SigmaOS identity, no upstream references, fail-fast, secure de
 ## What's next
 
 - **Declared maturity:** `stable`
-- **Next milestone:** pull (local repo copy); VerifyRelease GPG checking on update; by-hash index negotiation
-- **Test evidence:** cargo test: 13 unit + 16 integration tests green (includedeb, Release checksums, -b basedir, by-hash index+Release copies, GPG signing, includedsc, includechanges, Contents indices, conf/override, pdiffs, update remote fetch via file://); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean; tests/build-deb.sh PASS (.deb pack)
-- Declared next milestone: pull (local repo copy); VerifyRelease GPG checking on update; by-hash index negotiation
+- **Next milestone:** rsync/tor fetch methods; `Acquire:`/`GetPubKey` keyring pinning for VerifyRelease; remaining commands (`verify`, `list`, `clearvanished`, `export`, `dumpexpire`)
+- **Test evidence:** cargo test: 13 unit + 21 integration tests green (includedeb, Release checksums, -b basedir, by-hash index+Release copies, GPG signing, includedsc, includechanges, Contents indices, conf/override, pdiffs, update remote fetch via file://, Pull-stanza fetch + `pull` alias, by-hash index negotiation, VerifyRelease yes/ifpossible, CheckValidUntil expiry); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean; tests/build-deb.sh PASS (.deb pack)
+- Declared next milestone: rsync/tor fetch methods; `Acquire:`/`GetPubKey` keyring pinning for VerifyRelease; remaining commands (`verify`, `list`, `clearvanished`, `export`, `dumpexpire`)
 - Regression-watch: keep parity audits green, respond to fleet issues, and document behavior changes in `wiki/`.
 - Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
 

@@ -5,30 +5,37 @@
 //! Scope notes vs. upstream reprepro:
 //! - Fetch methods: `http`/`https`/`ftp` via `curl`; `file`/`copy`/local
 //!   paths via filesystem copy or `file://` curl. No rsync, no tor.
-//! - Release verification is structural only: the remote `Release` (or
-//!   `Release.gz`) must parse and its `Codename:`/`Suite:`/`Components:`/
-//!   `Architectures:` fields are honored. `VerifyRelease: yes` GPG
-//!   checking is not implemented — the overlay publishes unsigned or
-//!   self-signed repos where this is acceptable; treat fetched content
-//!   as trusted transport data.
-//! - Index files are fetched by their plain names (`Packages.gz`,
-//!   `Sources.gz`); by-hash negotiation is not implemented.
+//! - Release verification: `VerifyRelease:` stanza fields drive GPG
+//!   checking of `InRelease` (clearsigned) or `Release.gpg`+`Release`
+//!   (detached) via `gpg --batch`, honoring `GNUPGHOME`. Values:
+//!   `yes`/`succeed` fail on any verification problem, `unless-positive`
+//!   fails only on a bad signature, `ifpossible` warns and continues,
+//!   `no`/absent skips verification (unsigned/self-signed overlays).
+//!   `CheckValidUntil:` validates the Release `Valid-Until:` field via
+//!   the system `date` tool.
+//! - Index files are fetched by-hash first when the remote `Release`
+//!   checksum sections (`MD5Sum:`/`SHA1:`/`SHA256:`/`SHA512:`) name a
+//!   hash for them — `by-hash/<ALGO>/<hash>` — falling back to the
+//!   plain `Packages.gz`/`Sources.gz` names. This is the same
+//!   negotiation apt performs against hash-capable archives.
 //! - `.dsc` payloads are located by `<source>_<version>.dsc` candidate
 //!   names (epoch-stripped and raw variants); upstream tarballs and
 //!   other `Files:`-listed payloads come from the `Sources` stanza.
 //! - Pool files already present are skipped (no hash comparison).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::includedeb::{finish_distribution, regenerate_packages_index, IncludeError};
 use crate::includedsc::regenerate_sources_index;
-use crate::{Conf, Update};
+use crate::{Conf, Pull, Update};
 
-/// Run `reprepro update [CODEBIENAME]`: apply every matching `[Update]`
-/// stanza (or only those whose fetched `Codename:` matches the filter).
+/// Run `reprepro update [CODEBIENAME]` (alias `pull`): apply every
+/// matching `[Update]`/`[Pull]` stanza (or only those whose fetched
+/// `Codename:` matches the filter). In reprepro.conf syntax `Pull:` is
+/// the modern spelling of `Update:`; both feed the same fetch path.
 /// Returns the `dists/` paths written.
 pub fn run_update(
     conf_path: &Path,
@@ -40,7 +47,29 @@ pub fn run_update(
     for upd in &conf.update_stanzas {
         written.extend(run_update_stanza(&root, conf, upd, codename_filter)?);
     }
+    for pull in &conf.pull_stanzas {
+        written.extend(run_update_stanza(
+            &root,
+            conf,
+            &pull_as_update(pull),
+            codename_filter,
+        )?);
+    }
     Ok(written)
+}
+
+/// `Pull` and `Update` stanzas share the same field set; pull is the
+/// modern conf spelling of the same fetch mechanism.
+fn pull_as_update(p: &Pull) -> Update {
+    Update {
+        name: p.name.clone(),
+        method: p.method.clone(),
+        uris: p.uris.clone(),
+        suites: p.suites.clone(),
+        components: p.components.clone(),
+        architectures: p.architectures.clone(),
+        extra: p.extra.clone(),
+    }
 }
 
 fn run_update_stanza(
@@ -84,6 +113,8 @@ fn run_update_stanza(
                     continue;
                 }
             }
+            check_valid_until(upd, &rel)?;
+            verify_release_signature(uri, &base, upd)?;
             let mut local = conf.clone();
             local.codename = local_codename.clone();
             eprintln!(
@@ -93,12 +124,14 @@ fn run_update_stanza(
 
             let rel_components = intersect(rel.get("Components").map(|s| words(s)), &components);
             let rel_arches = intersect(rel.get("Architectures").map(|s| words(s)), &architectures);
+            let hashes = parse_release_hashes(&release_text);
 
             let mut touched_pkgs: Vec<(String, String)> = Vec::new();
             let mut touched_src: Vec<String> = Vec::new();
             for comp in &rel_components {
                 // Sources index → .dsc + upstream payloads.
-                if let Some(sources) = fetch_index_text(&base, comp, "source", "Sources")? {
+                if let Some(sources) = fetch_index_text(&base, comp, "source", "Sources", &hashes)?
+                {
                     fetch_sources_payloads(root, uri, &base, comp, &sources)?;
                     touched_src.push(comp.clone());
                 }
@@ -106,9 +139,13 @@ fn run_update_stanza(
                     if arch == "all" {
                         continue;
                     }
-                    if let Some(pkgs) =
-                        fetch_index_text(&base, comp, &format!("binary-{arch}"), "Packages")?
-                    {
+                    if let Some(pkgs) = fetch_index_text(
+                        &base,
+                        comp,
+                        &format!("binary-{arch}"),
+                        "Packages",
+                        &hashes,
+                    )? {
                         let n = fetch_package_payloads(root, uri, &pkgs)?;
                         if n > 0 {
                             touched_pkgs.push((comp.clone(), arch.clone()));
@@ -207,46 +244,117 @@ fn fetch_file(uri: &str, rel: &str, dest: &Path) -> Result<bool, IncludeError> {
     }
 }
 
-/// Fetch `<base>/<index>` where base already includes `dists/<suite>`;
-/// tries `<index>.gz` then `<index>`.
+/// Split `<uri>/dists/<suite>` into (`<uri>`, `dists/<suite>`).
+fn split_dists_url(dists_url: &str) -> Result<(&str, &str), IncludeError> {
+    let suite_pos = dists_url
+        .rfind("/dists/")
+        .ok_or_else(|| IncludeError::Io(format!("bad dists url {dists_url}")))?;
+    Ok((&dists_url[..suite_pos], &dists_url[suite_pos + 1..]))
+}
+
+/// Fetch `<base>/<index>` where base already includes `dists/<suite>`.
+/// For each candidate suffix (`.gz`, then plain) the by-hash copies named
+/// by the remote `Release` checksum sections are tried first —
+/// `<comp_rel>/by-hash/<ALGO>/<hash>` — then the plain path. Returns the
+/// downloaded file plus whether it is gzip-compressed (by-hash names
+/// carry no extension, so the flag cannot be derived from the filename).
 fn fetch_index(
     uri_root: &str,
     dists_rel: &str,
     comp_rel: &str,
     index: &str,
     work: &Path,
-) -> Result<Option<PathBuf>, IncludeError> {
+    hashes: &BTreeMap<String, Vec<(String, String)>>,
+) -> Result<Option<(PathBuf, bool)>, IncludeError> {
     for suffix in [".gz", ""] {
         let rel = format!("{dists_rel}/{comp_rel}/{index}{suffix}");
+        let gz = !suffix.is_empty();
+        // by-hash negotiation: Release-listed hashes for this file,
+        // strongest algorithm first.
+        if let Some(entries) = hashes.get(&format!("{comp_rel}/{index}{suffix}")) {
+            let mut ranked: Vec<&(String, String)> = entries.iter().collect();
+            ranked.sort_by_key(|(algo, _)| algo_rank(algo));
+            for (algo, hash) in ranked {
+                let bh_rel = format!("{dists_rel}/{comp_rel}/by-hash/{algo}/{hash}");
+                let dest = work.join(format!("idx-{}", bh_rel.replace('/', "_")));
+                if fetch_file(uri_root, &bh_rel, &dest)? {
+                    return Ok(Some((dest, gz)));
+                }
+            }
+        }
         let dest = work.join(format!("idx-{}", rel.replace('/', "_")));
         if fetch_file(uri_root, &rel, &dest)? {
-            return Ok(Some(dest));
+            return Ok(Some((dest, gz)));
         }
     }
     Ok(None)
 }
 
-/// Fetch an index file's *text* (decompressing `.gz` via system gzip).
+/// Preference order for by-hash algorithms (lower = preferred).
+fn algo_rank(algo: &str) -> u8 {
+    match algo {
+        "SHA256" => 0,
+        "SHA1" => 1,
+        "MD5" => 2,
+        "SHA512" => 3,
+        _ => 4,
+    }
+}
+
+/// Parse a remote `Release` file's checksum sections into
+/// `path -> [(ALGO, hash)]`. Sections look like:
+///
+/// ```text
+/// SHA256:
+///  9f86d0… 12345 main/binary-amd64/Packages.gz
+/// ```
+fn parse_release_hashes(text: &str) -> BTreeMap<String, Vec<(String, String)>> {
+    let mut out: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let mut algo: Option<String> = None;
+    for line in text.lines() {
+        if line.starts_with(' ') || line.starts_with('\t') {
+            if let Some(a) = &algo {
+                let mut it = line.split_whitespace();
+                if let (Some(hash), Some(_size), Some(path)) = (it.next(), it.next(), it.next()) {
+                    out.entry(path.to_string())
+                        .or_default()
+                        .push((a.clone(), hash.to_string()));
+                }
+            }
+            continue;
+        }
+        algo = match line.split_once(':') {
+            Some((k, v))
+                if v.trim().is_empty()
+                    && matches!(k.trim(), "MD5Sum" | "SHA1" | "SHA256" | "SHA512") =>
+            {
+                Some(k.trim().to_string())
+            }
+            _ => None,
+        };
+    }
+    out
+}
+
+/// Fetch an index file's *text* (decompressing `.gz` via system gzip),
+/// preferring by-hash locations advertised by the remote `Release`.
 fn fetch_index_text(
     dists_url: &str,
     comp: &str,
     sub: &str,
     index: &str,
+    hashes: &BTreeMap<String, Vec<(String, String)>>,
 ) -> Result<Option<String>, IncludeError> {
-    // dists_url is `<uri>/dists/<suite>` — recover the archive root.
-    let suite_pos = dists_url
-        .rfind("/dists/")
-        .ok_or_else(|| IncludeError::Io(format!("bad dists url {dists_url}")))?;
-    let uri_root = &dists_url[..suite_pos];
-    let dists_rel = &dists_url[suite_pos + 1..]; // dists/<suite>
+    let (uri_root, dists_rel) = split_dists_url(dists_url)?;
     let comp_rel = format!("{comp}/{sub}");
     let work = std::env::temp_dir().join(format!("sigmaos-reprepro-{}", std::process::id()));
     fs::create_dir_all(&work)
         .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", work.display())))?;
-    let Some(path) = fetch_index(uri_root, dists_rel, &comp_rel, index, &work)? else {
+    let Some((path, gz)) = fetch_index(uri_root, dists_rel, &comp_rel, index, &work, hashes)?
+    else {
         return Ok(None);
     };
-    let text = if path.extension().is_some_and(|e| e == "gz") {
+    let text = if gz {
         let out = Command::new("gzip")
             .arg("-dc")
             .arg(&path)
@@ -270,11 +378,7 @@ fn fetch_index_text(
 /// Fetch the remote `Release`/`Release.gz` text under `<base>` (already a
 /// full `<uri>/dists/<suite>` URL).
 fn fetch_text(dists_url: &str, name: &str) -> Result<Option<String>, IncludeError> {
-    let suite_pos = dists_url
-        .rfind("/dists/")
-        .ok_or_else(|| IncludeError::Io(format!("bad dists url {dists_url}")))?;
-    let uri_root = &dists_url[..suite_pos];
-    let dists_rel = &dists_url[suite_pos + 1..];
+    let (uri_root, dists_rel) = split_dists_url(dists_url)?;
     let work = std::env::temp_dir().join(format!("sigmaos-reprepro-{}", std::process::id()));
     fs::create_dir_all(&work)
         .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", work.display())))?;
@@ -301,6 +405,203 @@ fn fetch_text(dists_url: &str, name: &str) -> Result<Option<String>, IncludeErro
         }
     }
     Ok(None)
+}
+
+// --- Release signature & validity checks ------------------------------------
+
+/// How a failed/unavailable signature verification is treated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SigVerdict {
+    /// Signature verified.
+    Good,
+    /// Verification ran but the signature is bad.
+    Bad,
+    /// No signature artifact, or gpg could not check it (no key, etc.).
+    Unverifiable,
+}
+
+/// `VerifyRelease:` stanza field → enforcement level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifyLevel {
+    /// `yes`, `succeed`: any problem is fatal.
+    Required,
+    /// `unless-positive`: bad signature is fatal, unverifiable is a warning.
+    Lenient,
+    /// `ifpossible`: every failure is a warning.
+    Warn,
+    /// `no` or unset: skip verification.
+    Off,
+}
+
+fn verify_level(upd: &Update) -> VerifyLevel {
+    match upd
+        .extra
+        .get("VerifyRelease")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("yes") | Some("succeed") => VerifyLevel::Required,
+        Some("unless-positive") => VerifyLevel::Lenient,
+        Some("ifpossible") => VerifyLevel::Warn,
+        _ => VerifyLevel::Off,
+    }
+}
+
+/// Enforce `VerifyRelease:` for the suite at `dists_url`. Fetches
+/// `InRelease` (clearsigned) or `Release.gpg`+`Release` (detached) and
+/// runs `gpg --batch --verify` against the ambient keyring (`GNUPGHOME`
+/// honored by gpg itself).
+fn verify_release_signature(_uri: &str, dists_url: &str, upd: &Update) -> Result<(), IncludeError> {
+    let level = verify_level(upd);
+    if level == VerifyLevel::Off {
+        return Ok(());
+    }
+    let (uri_root, dists_rel) = split_dists_url(dists_url)?;
+    let work = std::env::temp_dir().join(format!("sigmaos-reprepro-verify-{}", std::process::id()));
+    fs::create_dir_all(&work)
+        .map_err(|e| IncludeError::Io(format!("mkdir {}: {e}", work.display())))?;
+
+    // Prefer InRelease (clearsigned); fall back to detached Release.gpg.
+    let inrelease = work.join("InRelease");
+    let mut artifact: Option<(PathBuf, Option<PathBuf>)> = None;
+    if fetch_file(uri_root, &format!("{dists_rel}/InRelease"), &inrelease)? {
+        artifact = Some((inrelease.clone(), None));
+    } else {
+        let sig = work.join("Release.gpg");
+        let rel = work.join("Release");
+        if fetch_file(uri_root, &format!("{dists_rel}/Release.gpg"), &sig)?
+            && fetch_file(uri_root, &format!("{dists_rel}/Release"), &rel)?
+        {
+            artifact = Some((sig, Some(rel)));
+        }
+    }
+    let Some((sig_or_clear, data)) = artifact else {
+        return apply_verdict(
+            SigVerdict::Unverifiable,
+            "no InRelease or Release.gpg published",
+            level,
+        );
+    };
+
+    let mut cmd = Command::new("gpg");
+    cmd.arg("--batch").arg("--verify");
+    if let Some(d) = &data {
+        cmd.arg(sig_or_clear).arg(d);
+    } else {
+        cmd.arg(&sig_or_clear);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run gpg: {e}")))?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v = if out.status.success() {
+        SigVerdict::Good
+    } else if text.contains("BAD signature") || text.contains("BADSIG") {
+        SigVerdict::Bad
+    } else {
+        SigVerdict::Unverifiable
+    };
+    apply_verdict(
+        v,
+        &format!("gpg --verify: {}", text.lines().last().unwrap_or("")),
+        level,
+    )
+}
+
+/// Map a signature verdict onto the configured `VerifyRelease` level.
+fn apply_verdict(v: SigVerdict, detail: &str, level: VerifyLevel) -> Result<(), IncludeError> {
+    match (v, level) {
+        (SigVerdict::Good, _) => Ok(()),
+        (SigVerdict::Bad, VerifyLevel::Required | VerifyLevel::Lenient) => Err(IncludeError::Io(
+            format!("Release signature verification failed: {detail}"),
+        )),
+        (SigVerdict::Bad, _) => {
+            eprintln!("reprepro: warning: {detail}");
+            Ok(())
+        }
+        (SigVerdict::Unverifiable, VerifyLevel::Required) => Err(IncludeError::Io(format!(
+            "VerifyRelease required but verification impossible: {detail}"
+        ))),
+        (SigVerdict::Unverifiable, _) => {
+            eprintln!("reprepro: warning: Release not verified ({detail})");
+            Ok(())
+        }
+    }
+}
+
+/// Enforce `CheckValidUntil:` — `yes` fails on an expired or missing
+/// `Valid-Until:` field, `ifpossible` warns, anything else skips.
+fn check_valid_until(upd: &Update, rel: &BTreeMap<String, String>) -> Result<(), IncludeError> {
+    let setting = upd
+        .extra
+        .get("CheckValidUntil")
+        .map(|s| s.trim().to_ascii_lowercase());
+    let hard = match setting.as_deref() {
+        Some("yes") => true,
+        Some("ifpossible") | Some("if-possible") => false,
+        _ => return Ok(()),
+    };
+    let Some(valid_until) = rel.get("Valid-Until") else {
+        if hard {
+            return Err(IncludeError::Io(
+                "CheckValidUntil: Release has no Valid-Until field".to_string(),
+            ));
+        }
+        eprintln!("reprepro: warning: Release has no Valid-Until field");
+        return Ok(());
+    };
+    let now = unix_now()?;
+    match parse_date_epoch(valid_until) {
+        Some(expiry) if expiry < now => {
+            if hard {
+                Err(IncludeError::Io(format!(
+                    "Release Valid-Until {valid_until} has passed"
+                )))
+            } else {
+                eprintln!("reprepro: warning: Release Valid-Until {valid_until} has passed");
+                Ok(())
+            }
+        }
+        Some(_) => Ok(()),
+        None => {
+            if hard {
+                Err(IncludeError::Io(format!(
+                    "CheckValidUntil: cannot parse Valid-Until {valid_until:?}"
+                )))
+            } else {
+                eprintln!("reprepro: warning: cannot parse Valid-Until {valid_until:?}");
+                Ok(())
+            }
+        }
+    }
+}
+
+fn unix_now() -> Result<i64, IncludeError> {
+    let out = Command::new("date")
+        .args(["+%s"])
+        .output()
+        .map_err(|e| IncludeError::Io(format!("cannot run date: {e}")))?;
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .map_err(|e| IncludeError::Io(format!("cannot parse date +%s: {e}")))
+}
+
+/// Parse an RFC-2822-ish date (`Tue, 23 Dec 2025 12:00:00 UTC`) to
+/// epoch seconds via the system `date` tool.
+fn parse_date_epoch(s: &str) -> Option<i64> {
+    let out = Command::new("date")
+        .args(["-u", "-d", s, "+%s"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 // --- index parsing ----------------------------------------------------------

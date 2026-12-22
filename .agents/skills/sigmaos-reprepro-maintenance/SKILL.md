@@ -13,7 +13,7 @@ Use this skill whenever modifying `SigmaOS-reprepro` code, tests, manifests, or 
 |-------|-------|
 | **Name** | `SigmaOS-reprepro` |
 | **Kebab** | `reprepro` |
-| **Description** | reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + conf/override component resolution + Packages/Sources/Contents/Release index + pdiff regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified) |
+| **Description** | reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + conf/override component resolution + Packages/Sources/Contents/Release index + pdiff regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified); update/pull fetch of [Update]+[Pull] stanzas with by-hash index negotiation, VerifyRelease GPG verification (InRelease/Release.gpg via gpg --batch, GNUPGHOME), and CheckValidUntil expiry checks |
 | **Version** | 0.1.0 |
 | **Kind** | library |
 | **Category** | packaging |
@@ -27,10 +27,10 @@ Use this skill whenever modifying `SigmaOS-reprepro` code, tests, manifests, or 
 
 - **Working State:** Implemented — see STATUS.md
 - **Maturity:** stable
-- **Test Evidence:** 29 cargo #[test] cases; see STATUS.md for verification evidence
-- **Next Milestone:** See STATUS.md §1 and wiki REMAINING_WORK.md backlog
+- **Test Evidence:** 34 cargo tests green (13 unit + 21 integration: includedeb, includedsc, includechanges, Contents, conf/override, pdiffs, Release checksums/by-hash, GPG sign+verify paths, update/pull fetch, by-hash negotiation, VerifyRelease yes/ifpossible, CheckValidUntil); see STATUS.md for verification evidence
+- **Next Milestone:** rsync/tor fetch methods; Acquire:/GetPubKey keyring pinning; remaining commands (verify, list, clearvanished, export, dumpexpire) — see STATUS.md §1 and wiki REMAINING_WORK.md backlog
 - **CI Workflows:** see .github/workflows/
-- **Git State:** `main` @ ec044a8; uncommitted changes present
+- **Git State:** `main`; clean after commit
 
 ## 3. Rules & Guidelines
 

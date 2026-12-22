@@ -24,8 +24,10 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20  includechanges [opts] CODEBIENAME CHANGES...\n\
 \x20      copy .changes + referenced files into pool/ and regenerate indices\n\
 \x20  sign CODEBIENAME       (re)sign dists/<codename>/Release\n\
-\x20  update [CODEBIENAME]   fetch [Update] stanza sources into pool/\n\
-\x20                        and regenerate indices\n\
+\x20  update [CODEBIENAME]   fetch [Update]/[Pull] stanza sources into\n\
+\x20                        pool/ and regenerate indices\n\
+\x20  pull [CODEBIENAME]     alias for update (Pull: is the modern\n\
+\x20                        spelling of Update: in reprepro.conf)\n\
 \x20options:\n\
 \x20      --conf=FILE       reprepro.conf path (default reprepro.conf)\n\
 \x20  -b, --basedir=DIR     repository basedir; conf defaults to\n\
@@ -86,7 +88,7 @@ fn main() -> ExitCode {
         return ExitCode::from(if args.is_empty() { 2 } else { 0 });
     }
 
-    if args[0] == "update" {
+    if args[0] == "update" || args[0] == "pull" {
         let filter = args.get(1).map(String::as_str);
         let conf = match load(&conf_path) {
             Ok(c) => c,
@@ -95,8 +97,8 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        if conf.update_stanzas.is_empty() {
-            eprintln!("reprepro: conf has no Update: stanzas");
+        if conf.update_stanzas.is_empty() && conf.pull_stanzas.is_empty() {
+            eprintln!("reprepro: conf has no Update:/Pull: stanzas");
             return ExitCode::from(1);
         }
         return match update::run_update(&conf_path, &conf, filter) {
