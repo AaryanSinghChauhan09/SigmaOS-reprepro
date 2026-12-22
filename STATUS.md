@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  reprepro  sigmaos-reprepro
+- Provides:  `reprepro`, `sigmaos-reprepro`
 - Depends on:  
 - Interconnect hook: `tools-sigmaos.sh`
 
