@@ -6,7 +6,7 @@ reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fiel
 
 SigmaOS-reprepro is a SigmaOS component. **Kind:** library · **Category:** packaging
 
-**Provides:** `reprepro` `sigmaos-reprepro`
+**Provides:** `reprepro`, `sigmaos-reprepro`
 
 **Depends on:** (none)
 
