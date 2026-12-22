@@ -3,7 +3,7 @@
 ## Component
 
 - **Name:** SigmaOS-reprepro
-- **Description:** reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model
+- **Description:** reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + conf/override component resolution + Packages/Sources/Contents/Release index + pdiff regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified)
 - **Manifest:** `COMPONENT.toml`
 - **Agent rules:** `AGENTS.md`
 
