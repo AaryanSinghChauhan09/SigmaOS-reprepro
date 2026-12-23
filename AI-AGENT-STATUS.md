@@ -11,8 +11,8 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Implementation:** Rust — 11 source file(s), ~4497 LOC + 3 shell script(s), ~142 LOC
 - **Language:** rust · **Maturity:** Stable
 - **Tests:** `tests/` present · **CI workflows:** 1
-- **Last commit:** docs: sync STATUS/CHANGELOG from repo state (2026-12-23)
-- **Working tree:** 1 uncommitted change(s)
+- **Last commit:** chore(manifest): backfill language field (2026-12-23)
+- **Working tree:** clean
 
 ## Connection status
 
