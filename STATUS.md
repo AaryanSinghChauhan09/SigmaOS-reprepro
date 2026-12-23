@@ -66,7 +66,7 @@ GPL-3.0-or-later, SigmaOS identity, no upstream references, fail-fast, secure de
 
 ## What's next
 
-- **Declared maturity:** `stable`
+- **Declared maturity:** `Stable`
 - **Next milestone:** rsync/tor fetch methods; Acquire:/GetPubKey keyring pinning for VerifyRelease; remaining commands (verify, list, clearvanished, export, dumpexpire)
 - **Test evidence:** cargo test: 13 unit + 21 integration tests green (includedeb, Release checksums, -b basedir, by-hash index+Release copies, GPG signing, includedsc, includechanges, Contents indices, conf/override, pdiffs, update remote fetch via file://, Pull-stanza fetch + pull alias, by-hash index negotiation, VerifyRelease yes/ifpossible, CheckValidUntil expiry); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean; tests/build-deb.sh PASS (.deb pack)
 - Declared next milestone: rsync/tor fetch methods; Acquire:/GetPubKey keyring pinning for VerifyRelease; remaining commands (verify, list, clearvanished, export, dumpexpire)
