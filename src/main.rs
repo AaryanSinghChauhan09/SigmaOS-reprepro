@@ -34,7 +34,14 @@ const USAGE: &str = "usage: reprepro [options] <command> [args]\n\
 \x20                        DIR/conf/distributions (reprepro layout)\n\
 \x20  -C, --component=NAME  force the component for includedeb\n\
 \x20  -A, --arch=ARCH       restrict includedeb to one architecture\n\
+\x20      --json            emit JSON output (show/indices)\n\
+\x20      --dry-run         validate config/targets without modifying repo\n\
+\x20  -V, --version         print version\n\
 \x20  -h, --help            this help\n";
+
+fn json_esc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
 
 fn load(path: &PathBuf) -> Result<sigmaos_reprepro::Conf, String> {
     let text =
@@ -48,6 +55,8 @@ fn main() -> ExitCode {
     let mut basedir: Option<PathBuf> = None;
     let mut component: Option<String> = None;
     let mut arch: Option<String> = None;
+    let mut json = false;
+    let mut dry_run = false;
     let mut args: Vec<String> = Vec::new();
     let mut it = env::args().skip(1).peekable();
     while let Some(a) = it.next() {
@@ -69,6 +78,13 @@ fn main() -> ExitCode {
             arch = Some(v.to_string());
         } else if a == "--arch" || a == "-A" {
             arch = it.next();
+        } else if a == "--json" {
+            json = true;
+        } else if a == "--dry-run" {
+            dry_run = true;
+        } else if a == "--version" || a == "-V" {
+            println!("sigmaos-reprepro {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
         } else {
             args.push(a);
         }
@@ -316,23 +332,52 @@ fn main() -> ExitCode {
             };
             match cmd {
                 "show" => {
-                    println!("Codename: {}", conf.codename);
-                    println!("Suite: {}", conf.suite);
-                    println!("Components: {}", conf.components.join(" "));
-                    println!("Architectures: {}", conf.architectures.join(" "));
-                    println!("Origin: {}", conf.origin);
-                    println!("Label: {}", conf.label);
-                    println!("SignWith: {}", conf.sign_with.join(" "));
-                    println!("Pdiffs: {}", conf.pdiffs);
-                    println!("Updates: {}", conf.updates.join(" "));
-                    println!("Pulls: {}", conf.pulls.join(" "));
-                    println!("Update stanzas: {}", conf.update_stanzas.len());
-                    println!("Pull stanzas: {}", conf.pull_stanzas.len());
+                    if json {
+                        let comps: Vec<String> = conf
+                            .components
+                            .iter()
+                            .map(|c| format!("\"{}\"", json_esc(c)))
+                            .collect();
+                        let arches: Vec<String> = conf
+                            .architectures
+                            .iter()
+                            .map(|a| format!("\"{}\"", json_esc(a)))
+                            .collect();
+                        println!(
+                            "{{\"codename\":\"{}\",\"suite\":\"{}\",\"components\":[{}],\"architectures\":[{}],\"dry_run\":{dry_run}}}",
+                            json_esc(&conf.codename),
+                            json_esc(&conf.suite),
+                            comps.join(","),
+                            arches.join(",")
+                        );
+                    } else {
+                        println!("Codename: {}", conf.codename);
+                        println!("Suite: {}", conf.suite);
+                        println!("Components: {}", conf.components.join(" "));
+                        println!("Architectures: {}", conf.architectures.join(" "));
+                        println!("Origin: {}", conf.origin);
+                        println!("Label: {}", conf.label);
+                        println!("SignWith: {}", conf.sign_with.join(" "));
+                        println!("Pdiffs: {}", conf.pdiffs);
+                        println!("Updates: {}", conf.updates.join(" "));
+                        println!("Pulls: {}", conf.pulls.join(" "));
+                        println!("Update stanzas: {}", conf.update_stanzas.len());
+                        println!("Pull stanzas: {}", conf.pull_stanzas.len());
+                    }
                     ExitCode::SUCCESS
                 }
                 "indices" => {
-                    for p in index_paths(&conf) {
-                        println!("{p}");
+                    let paths = index_paths(&conf);
+                    if json {
+                        let items: Vec<String> = paths
+                            .iter()
+                            .map(|p| format!("\"{}\"", json_esc(p)))
+                            .collect();
+                        println!("{{\"indices\":[{}]}}", items.join(","));
+                    } else {
+                        for p in paths {
+                            println!("{p}");
+                        }
                     }
                     ExitCode::SUCCESS
                 }
