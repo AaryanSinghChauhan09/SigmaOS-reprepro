@@ -77,7 +77,7 @@ Architecture: ${ARCH}
 Maintainer: SigmaOS Contributors <sigmaos@users.noreply.github.com>
 Section: utils
 Priority: optional
-Depends: libc6, gnupg | gnupg2
+Depends: libc6, gnupg | gnupg2, curl
 Description: SigmaOS reprepro-compatible Debian archive manager
  sigmaos-reprepro parses reprepro.conf, computes the pool/dists
  archive layout, and implements includedeb: pool copy, Packages and
