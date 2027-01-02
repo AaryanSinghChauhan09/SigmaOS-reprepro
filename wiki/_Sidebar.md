@@ -1,6 +1,7 @@
 ## SigmaOS-reprepro
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-reprepro — Development Plan
 - [Regression-matrix](Regression-matrix.md) — SigmaOS-SigmaOS-reprepro — Regression Matrix
 - [reprepro_Wiki](reprepro_Wiki.md) — SigmaOS-reprepro Component Wiki
 - [SIGMAOS-REPREPRO_Wiki](SIGMAOS-REPREPRO_Wiki.md) — SigmaOS-SigmaOS-reprepro Component Wiki
