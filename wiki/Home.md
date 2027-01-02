@@ -1,39 +1,40 @@
 # SigmaOS-reprepro
 
-`reprepro`-compatible Debian archive manager for SigmaOS: parses
-`reprepro.conf`/`distributions` configs and builds the `pool/` +
-`dists/` layout that `apt` consumes — a local, scriptable replacement
-for the publish side of the `trixie-sigmaos` overlay.
+reprepro-compatible Debian archive manager: reprepro.conf parser (top-level fields, Update/Pull stanzas), pool/first-letter layout, dists/ index paths, Release header model, includedeb/includedsc/includechanges pool copy + conf/override component resolution + Packages/Sources/Contents/Release index + pdiff regeneration + by-hash index copies (Packages + Release level) + GPG InRelease/Release.gpg signing (apt signed-by verified)
 
-## What it does
+**Status:** Stable · rust · GPL-3.0-or-later
 
-- **Conf parsing** — top-level fields (`Codename`, `Components`,
-  `Architectures`, `Origin`, `Label`, `SignWith`, `Contents`, `Pdiffs`,
-  `Update:`/`Pull:`) plus `[section]` update/pull stanzas; pull/update
-  classification is order-independent.
-- **`includedeb`** — copies `.deb`s into `pool/<component>/<prefix>/<source>/`
-  (Debian first-letter prefix rules), validates arch, then regenerates
-  `Packages`/`Packages.gz` per component/arch (`arch:all` lands in every
-  arch index) with md5/sha1/sha256 checksums and dpkg version ordering.
-- **`includedsc` / `includechanges`** — ingest `.dsc`+payloads and
-  `.changes` upload sets (md5-verified) into `pool/`, regenerate
-  `Sources`/`Sources.gz` and `Packages` indices.
-- **`Contents-<arch>`** — generated when the conf sets `Contents: Contents`.
-- **by-hash** — index-level (`binary-<arch>/by-hash/`, `source/by-hash/`)
-  and Release-level (`dists/<codename>/by-hash/`) copies for
-  `Packages`, `Sources`, `Contents`, `Release`, `InRelease`, `Release.gpg`.
-- **pdiffs** — `<name>.diff.gz` unified diffs on index change when
-  `Pdiffs:` is enabled (default).
-- **`conf/override`** — deb822 `Package:`/`Source:` → `Component:` stanzas
-  for multi-component repos without `-C`.
-- **`sign`** — `InRelease` (clearsign) + `Release.gpg` (detached) via
-  `gpg --batch` when `SignWith:` is set; `.<key>` variants for extra keys.
-- **`update`** — fetches `[Update]` stanza sources (`http`/`https`/`ftp`
-  via curl, `file://`/local) — Release/Packages/Sources indices and pool
-  payloads — then regenerates local indices.
+## Component Contract
 
-Verified end-to-end: `apt-get update`/`install` against a `file://` and
-`signed-by` keyring repo accepts the generated archive.
+- **Provides:** `reprepro`, `sigmaos-reprepro`
+- **Depends on:** none declared
+- **Test evidence:** `cargo test: 13 unit + 21 integration tests green (includedeb, Release checksums, -b basedir, by-hash index+Release copies, GPG signing, includedsc, includechanges, Contents indices, conf/override, pdiffs, update remote fetch via file://, Pull-stanza fetch + pull alias, by-hash index negotiation, VerifyRelease yes/ifpossible, CheckValidUntil expiry); apt-get update/install verified signed repo via signed-by keyring; clippy -D warnings clean; fmt clean; tests/build-deb.sh PASS (.deb pack)`
+- **Next milestone:** rsync/tor fetch methods; Acquire:/GetPubKey keyring pinning for VerifyRelease; remaining commands (verify, list, clearvanished, export, dumpexpire)
+
+## Modules
+
+- `includedeb`
+- `includedsc`
+- `update`
+
+## Overview
+
+Category: packaging
+Kind: library
+Language: Rust
+
+`reprepro`-compatible Debian archive management model for SigmaOS. Parses
+`reprepro.conf` — top-level fields (`Codename`, `Components`,
+`Architectures`, `Origin`, `Label`, `SignWith`, `Contents`, `Pdiffs`,
+`Update:`/`Pull:` declarations) plus `[section]` update/pull stanzas
+(`Method`, `URIs`, `Suites`, `Components`, `Architectures`, extra keys) —
+and computes the on-disk archive layout apt consumes:
+
+- `pool/<component>/<prefix>/<source-name>/<file>` with Debian's
+  first-letter prefix rules (1→`1`, 2→`2`, 3→`3/x`, else `x`)
+- `dists/<codename>/<component>/binary-<arch>/Packages.gz`,
+  `source/Sources.gz`, `Contents-<arch>.gz`, `by-hash/` paths
+- `dists/<codename>/Release` header fields
 
 ## Usage
 
@@ -49,55 +50,37 @@ reprepro sign CODEBIENAME
 reprepro update [CODEBIENAME]
 ```
 
-Default conf path: `reprepro.conf` in the working directory; `-b DIR`
-selects `DIR/conf/distributions` (or `DIR/reprepro.conf`) — the same
-basedir layout `SigmaOS-pkgs-deb` uses.
+`includedeb` copies each `.deb` into `pool/<component>/<prefix>/<name>/`
+(component: `-C` wins, else the single configured component, else
+`conf/override` `Package:`/`Source:` → `Component:` stanzas; arch and
+`Architectures:` validated), then regenerates
+`dists/<codename>/<component>/binary-<arch>/Packages` + `Packages.gz`
+for every affected component/arch — `arch:all` debs land in each arch
+index — and regenerates `dists/<codename>/Release` with `MD5Sum`/`SHA1`/
+`SHA256` sections over all index files. The result is apt-consumable
+(verified with `apt-get update`/`install` against a `file://` repo).
+When the conf sets `SignWith:`, `includedeb` also produces `InRelease`
+(clearsign) and `Release.gpg` (detached) via `gpg --batch`; extra keys
+get `.<key>`-suffixed variants. `reprepro sign CODEBIENAME` re-signs an
+existing `Release`. `by-hash/` copies are generated for `Packages`/`Packages.gz`/`Sources`/`Sources.gz` indices and for `Release`/`InRelease`/`Release.gpg`; `includedsc` ingests `.dsc` files (+ md5-verified payloads) into `pool/` and regenerates `Sources` indices. `includechanges` ingests `.changes` upload sets (deb+dsc+tarballs, md5-verified) into `pool/` and regenerates `Packages`+`Sources`; `Contents-<arch>` indices are generated when the conf sets `Contents: Contents`. When
+`Pdiffs:` is enabled (the default), each index regeneration also writes
+`<name>.diff.gz` — a gzipped unified diff of the previous index — and
+removes it when the index is unchanged. `update [CODEBIENAME]` fetches
+`[Update]` stanza sources (`http`/`https`/`ftp` via curl, `file://`/local
+paths): it downloads the remote `Release` (honoring `Codename:`/`Components:`/
+`Architectures:`), pulls every `Filename:` pool payload and `Sources`
+`.dsc`+`Files:` payload into `pool/`, then regenerates `Packages`/`Sources`
+indices, `Release`, by-hash copies, and pdiffs locally. `pull` (local
+reprepro-to-reprepro copy) is not yet implemented. `conf/override` deb822 stanzas (`Package:`/`Source:` →
+`Component:`) drive component selection when `-C` is absent and the conf
+lists multiple components. Verified: `apt-get update`/`install` against a `signed-by`
+keyring accepts the signed repo.
 
-## Packaging
-
-`scripts/build-deb.sh` builds the binary with cargo and packs it as
-`sigmaos-reprepro_<ver>_<arch>.deb` for the `trixie-sigmaos` overlay.
-The binary installs as `/usr/bin/sigmaos-reprepro` — deliberately **not**
-`/usr/bin/reprepro` — so it cannot collide with the reprepro package.
-`tests/build-deb.sh` verifies the package.
-
-## Verification
-
-```sh
-cargo fmt --check && cargo clippy --all-targets -- -D warnings
-cargo test
-bash tests/build-deb.sh
-```
-
-## Readiness & known gaps
-
-- **Open parity items:** `pull` (repo-to-repo copy), `VerifyRelease`
-  GPG checking on `update`, by-hash index negotiation with remotes.
-- **Release gates:** signed publish into `trixie-sigmaos` via
-  `SigmaOS-pkgs-deb`, HTTPS hosting via `SIGMAOS_DEB_REPO_URL`,
-  installed-system verification — see `STATUS.md` "Debian-track
-  readiness".
-
-## For AI agents
-
-- Read `.agents/skills/sigmaos-reprepro-maintenance/SKILL.md` before
-  changing code, tests, manifests, or docs.
-- Index ordering uses the dpkg version comparator — extend fixtures in
-  `tests/` when adding flags; keep stdout/stderr/rc faithful to the
-  reference tool's diagnostics.
-- Keep `COMPONENT.toml` `next_milestone` and `STATUS.md` truthful.
-
-## Maintenance & R&D (Debian-like stability)
-
-- Track Debian `reprepro` stable releases and backport safe archive management semantics compatible with SigmaOS identity.
-- Maintain a compatibility matrix: every index/Release/pdiff operation vs. Debian reference, with checksum/GPG-signature fidelity notes.
-- Regression watch: run reprepro parity tests on every Debian point release in CI; record results in `wiki/Regression-matrix.md`.
-- Research: reproducible repository metadata (deterministic Packages/Sources stanza ordering, `SOURCE_DATE_EPOCH`) for bit-identical apt suites.
+*See `../README.md` for full documentation.*
 
 ## See Also
 
-- [reprepro Component Wiki](reprepro_Wiki.md)
-- [SigmaOS-pkgs-deb](https://github.com/AaryanSinghChauhan09/SigmaOS-pkgs-deb) — consumer/publish pipeline
-- [SigmaOS-apt-ftparchive](https://github.com/AaryanSinghChauhan09/SigmaOS-apt-ftparchive) — Packages/Release index generation
-- [SigmaOS-dpkg](https://github.com/AaryanSinghChauhan09/SigmaOS-dpkg) — `.deb` ar parsing
-
+- [Repository](https://github.com/AaryanSinghChauhan09/SigmaOS-reprepro)
+- [README](../README.md) · [AGENTS](../AGENTS.md) · [COMPONENT.toml](../COMPONENT.toml)
+- [SigmaOS Fleet Registry](https://github.com/AaryanSinghChauhan09/SigmaOS)
+- [SigmaOS Documentation](https://github.com/AaryanSinghChauhan09/SigmaOS/wiki)
